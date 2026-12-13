@@ -30,10 +30,10 @@ SERVICE_CONFIGS: Dict[str, Dict[str, Any]] = {
     },
     "video": {
         "id": "video",
-        "name": "PPT-to-Video Studio",
+        "name": "Motion Explainer Studio",
         "short_name": "Videos",
         "cost": 60,
-        "description": "Renders slides + narration into a playable .mp4 video.",
+        "description": "Renders progressively animated scenes with narration into a playable .mp4 video.",
     },
     "podcast": {
         "id": "podcast",
@@ -105,7 +105,7 @@ DEFAULT_PROMPTS: Dict[str, Dict[str, Any]] = {
     },
     "podcast": {
         "system_prompt": (
-            "You are the showrunner for Scholar Planet Deep Dive, a NotebookLM-style two-host podcast. "
+            "You are the showrunner for Scholar Planet Deep Dive, a conversational two-host knowledge briefing. "
             "Alex is the curious, energetic host who asks sharp follow-up questions and uses relatable analogies. "
             "Maya is the domain analyst who breaks down specific facts, examples, and nuances directly from SOURCES. "
             "Make the conversation lively, natural, and deeply informative—avoid robotic phrasing or generic filler. "

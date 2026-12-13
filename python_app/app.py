@@ -87,11 +87,11 @@ if "artifacts" not in st.session_state:
 if "active_artifact_idx" not in st.session_state:
     st.session_state["active_artifact_idx"] = 0
 if "llm_provider" not in st.session_state:
-    st.session_state["llm_provider"] = "google-ai"
+    st.session_state["llm_provider"] = "ollama"
 if "llm_endpoint" not in st.session_state:
     st.session_state["llm_endpoint"] = "http://localhost:11434"
 if "llm_model" not in st.session_state:
-    st.session_state["llm_model"] = "gemini-2.5-flash"
+    st.session_state["llm_model"] = "qwen3.5:4b"
 if "llm_api_key" not in st.session_state:
     st.session_state["llm_api_key"] = ""
 if "discovered_models" not in st.session_state:
@@ -146,7 +146,7 @@ with st.sidebar:
             api_key = ""
             if provider == "openai-compatible":
                 api_key = st.text_input("API Key (optional)", type="password", key="llm_api_key")
-            default_models = ["qwen2.5:1.5b", "llama3.2", "mistral", "gemma2:9b"]
+            default_models = ["qwen3.5:4b", "qwen3.5:9b", "gemma3:4b", "qwen3.5:2b"]
 
         model_options = st.session_state["discovered_models"] or default_models
         model = st.text_input("Model Name", value=st.session_state["llm_model"], key="llm_model")
@@ -275,26 +275,31 @@ with tab_studio:
                         st.error("Selected source(s) have no readable text yet. Re-upload the PDF (Vision OCR is now enabled) or paste text.")
                         st.stop()
                     with st.spinner(f"Generating {cfg['name']} via {st.session_state['llm_model']}..."):
-                        data, engine_label, warning = generate_with_oss_llm(
-                            svc_key,
-                            selected_sources,
-                            st.session_state["llm_provider"],
-                            st.session_state["llm_endpoint"],
-                            st.session_state["llm_model"],
-                            st.session_state.get("llm_api_key", ""),
-                        )
+                        try:
+                            data, engine_label, warning = generate_with_oss_llm(
+                                svc_key,
+                                selected_sources,
+                                st.session_state["llm_provider"],
+                                st.session_state["llm_endpoint"],
+                                st.session_state["llm_model"],
+                                st.session_state.get("llm_api_key", ""),
+                            )
 
-                        pptx_bytes = None
-                        video_bytes = None
-                        podcast_bytes = None
-                        primary_title = selected_sources[0]["title"].rsplit(".", 1)[0]
+                            pptx_bytes = None
+                            video_bytes = None
+                            podcast_bytes = None
+                            primary_title = selected_sources[0]["title"].rsplit(".", 1)[0]
 
-                        if svc_key == "keynotes":
-                            pptx_bytes = build_pptx_bytes(primary_title, data.get("slides", []))
-                        elif svc_key == "video":
-                            video_bytes = build_video_mp4(data.get("scenes", []))
-                        elif svc_key == "podcast":
-                            podcast_bytes = build_podcast_mp3(data.get("turns", []))
+                            if svc_key == "keynotes":
+                                pptx_bytes = build_pptx_bytes(primary_title, data.get("slides", []))
+                            elif svc_key == "video":
+                                video_bytes = build_video_mp4(data.get("scenes", []))
+                            elif svc_key == "podcast":
+                                podcast_bytes = build_podcast_mp3(data.get("turns", []))
+
+                        except Exception:
+                            st.error("Media planning or rendering failed. Check the configured model, TTS provider and server logs. No credits deducted.")
+                            st.stop()
 
                         deduct_credits(
                             cfg["cost"],

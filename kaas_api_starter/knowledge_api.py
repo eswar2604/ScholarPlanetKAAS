@@ -257,3 +257,58 @@ def published(package_id: str, p=Depends(roles("consumer", "editor", "reviewer")
         result = view(con, t, row)
         result.pop("reviewer_note", None)
         return result
+
+
+# Media previews are intentionally not published assets. Only an editor/reviewer
+# can generate them; no customer-controlled URLs, paths or model names.
+from pathlib import Path
+from threading import BoundedSemaphore
+import sys
+from fastapi.responses import Response
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+_media_lock = BoundedSemaphore(1)
+
+@app.post("/v1/packages/{package_id}/media-preview/{kind}")
+def media_preview(package_id: str, kind: Literal["keynotes", "video", "podcast"],
+                  p=Depends(roles("editor", "reviewer"))):
+    t = p["tenant"]
+    with db() as con:
+        row = package(con, t, package_id)
+        if changes(con, t, package_id):
+            fail(409, "Source changed; create a replacement package")
+        evidence = json.loads(row["content"])["evidence"]
+        audience, objective = row["audience"], row["objective"]
+    if not _media_lock.acquire(blocking=False):
+        fail(429, "CPU media worker is busy; retry later")
+    try:
+        from python_app.media_director import plan_from_evidence
+        from python_app.media_generators import build_pptx_bytes, build_video_mp4, build_podcast_mp3
+        # Audio may leave the VM if an online provider is explicitly configured.
+        if kind != "keynotes" and os.getenv("KAAS_TTS_PROVIDER", "kokoro") != "kokoro" and os.getenv("KAAS_ALLOW_EXTERNAL_TTS") != "1":
+            fail(503, "External TTS disabled for enterprise previews")
+        plan = plan_from_evidence(kind, evidence, audience, objective)
+        if kind == "keynotes":
+            data = build_pptx_bytes(objective, plan["slides"])
+            mime, extension = "application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"
+        elif kind == "video":
+            data = build_video_mp4(plan["scenes"])
+            mime, extension = "video/mp4", "mp4"
+        else:
+            data = build_podcast_mp3(plan["turns"])
+            mime, extension = "audio/mpeg", "mp3"
+        # A source could have been updated while the preview was rendering.
+        with db() as con:
+            if changes(con, t, package_id):
+                fail(409, "Source changed during generation; preview discarded")
+        return Response(content=data, media_type=mime, headers={
+            "Content-Disposition": f'attachment; filename="review-preview.{extension}"',
+            "X-KaaS-Review-Required": "true",
+            "Cache-Control": "no-store",
+        })
+    except HTTPException:
+        raise
+    except Exception:
+        fail(502, "Media preview generation failed; check server configuration")
+    finally:
+        _media_lock.release()

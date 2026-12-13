@@ -61,9 +61,9 @@ class TextSourceRequest(BaseModel):
 
 class GenerateRequest(BaseModel):
     source_ids: List[str] = Field(..., min_length=1)
-    llm_provider: str = Field(default="google-ai", description="google-ai | ollama | openai-compatible | heuristic")
+    llm_provider: str = Field(default="ollama", description="google-ai | ollama | openai-compatible | heuristic")
     llm_endpoint: str = Field(default="http://localhost:11434")
-    llm_model: str = Field(default="gemini-2.5-flash")
+    llm_model: str = Field(default="qwen3.5:4b")
     llm_api_key: str = Field(default="", description="Required for google-ai or hosted OSS endpoints")
     include_binary_base64: bool = Field(
         default=False,
@@ -151,29 +151,33 @@ def _run_kaas_pipeline(service_type: str, req: GenerateRequest) -> Dict[str, Any
     if not selected:
         raise HTTPException(status_code=404, detail="No matching source_ids found")
 
-    data, engine_label, warning = generate_with_oss_llm(
-        service_type, selected, req.llm_provider, req.llm_endpoint, req.llm_model, req.llm_api_key
-    )
+    try:
+        data, engine_label, warning = generate_with_oss_llm(
+            service_type, selected, req.llm_provider, req.llm_endpoint, req.llm_model, req.llm_api_key
+        )
 
-    binary_b64: Optional[str] = None
-    mime_type: Optional[str] = None
-    primary_title = selected[0]["title"].rsplit(".", 1)[0]
+        binary_b64: Optional[str] = None
+        mime_type: Optional[str] = None
+        primary_title = selected[0]["title"].rsplit(".", 1)[0]
 
-    if req.include_binary_base64:
-        if service_type == "keynotes":
-            raw_bytes = build_pptx_bytes(primary_title, data.get("slides", []))
-            binary_b64 = base64.b64encode(raw_bytes).decode("ascii")
-            mime_type = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-        elif service_type == "video":
-            raw_bytes = build_video_mp4(data.get("scenes", []))
-            if raw_bytes:
+        if req.include_binary_base64:
+            if service_type == "keynotes":
+                raw_bytes = build_pptx_bytes(primary_title, data.get("slides", []))
                 binary_b64 = base64.b64encode(raw_bytes).decode("ascii")
-                mime_type = "video/mp4"
-        elif service_type == "podcast":
-            raw_bytes = build_podcast_mp3(data.get("turns", []))
-            if raw_bytes:
-                binary_b64 = base64.b64encode(raw_bytes).decode("ascii")
-                mime_type = "audio/mpeg"
+                mime_type = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            elif service_type == "video":
+                raw_bytes = build_video_mp4(data.get("scenes", []))
+                if raw_bytes:
+                    binary_b64 = base64.b64encode(raw_bytes).decode("ascii")
+                    mime_type = "video/mp4"
+            elif service_type == "podcast":
+                raw_bytes = build_podcast_mp3(data.get("turns", []))
+                if raw_bytes:
+                    binary_b64 = base64.b64encode(raw_bytes).decode("ascii")
+                    mime_type = "audio/mpeg"
+
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Media planning or rendering failed; no credits deducted") from exc
 
     new_bal = deduct_credits(
         cfg["cost"], f"API {cfg['name']} ({selected[0]['title']})", service_type

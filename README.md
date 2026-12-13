@@ -60,3 +60,39 @@ The original `python_app/` remains available: Streamlit UI, PDF extraction/OCR, 
 The new service is a local SQLite prototype with static environment keys and extractive, keyword-ranked source excerpts. It creates reference notes, workbook prompts and review checklists; it does not yet generate AI MCQs, videos or simulations. Recipe names indicate intended workflows, not full automated training programs. Version changes invalidate packages conservatively at source level, not claim level. Source text is plaintext unless storage encryption is configured. No production confidentiality or regulatory compliance claims are made.
 
 Next: integrate tenant-scoped PDF/Docling ingestion and hybrid RAG; adapt existing media generators with evidence validation and durable jobs; add reviewer identities, audit history, enterprise identity, key rotation, encrypted storage, quotas, tenant-specific credits, deletion and retention, stable publishing channels, signed webhooks and downstream analytics. Keep legacy and new APIs isolated until reviewed and migrated.
+
+
+## CPU multimedia engine (experimental)
+
+The upgraded legacy renderers also serve the API-first preview route. They create editable PowerPoint slides with distinct cover, card, process, comparison and takeaway layouts; videos reveal cards with short fades and a progress bar at 720p/24 FPS. Podcast synthesis strips speaker labels and common stage directions, selects separate voices and inserts variable pauses; voice failures are explicit. These are deterministic visual templates, not AI image generation, full motion-graphics design, or native expressive multi-speaker speech.
+
+### Setup
+
+Use Python 3.11 or 3.12. Install FFmpeg and DejaVu fonts (Ubuntu: sudo apt-get install ffmpeg fonts-dejavu-core espeak-ng). From the repository root:
+
+    python -m pip install -r python_app/requirements.txt
+    # CPU-local voice; install CPU PyTorch appropriate to the machine first if needed
+    python -m pip install -r python_app/requirements-local-voice.txt
+    ollama pull qwen3.5:4b
+    export KAAS_OLLAMA_MODEL=qwen3.5:4b
+    export KAAS_OLLAMA_URL=http://127.0.0.1:11434
+    export KAAS_OLLAMA_CONTEXT=8192
+    export KAAS_OLLAMA_OUTPUT=4096
+    export KAAS_OLLAMA_THREADS=4
+    export KAAS_RENDER_THREADS=2
+    export KAAS_TTS_PROVIDER=kokoro
+
+Kokoro uses local CPU inference after model/voice downloads. The initial model download requires internet. The optional online Edge TTS provider is selected by KAAS_TTS_PROVIDER=edge; the new enterprise API will refuse it unless KAAS_ALLOW_EXTERNAL_TTS=1 is also set. Edge TTS is experimental, not an enterprise SLA. Review data processing terms and obtain customer authorization before sending proprietary text externally. Use separate provider credentials where applicable. No silent gTTS fallback.
+
+Benchmark qwen3.5:9b only if memory and latency allow. Model tags depend on Ollama version. Default Studio model is Qwen 3.5 4B; media plans are schema-validated and invalid plans fail instead of being billed as successful artifacts. Older custom prompt templates are augmented with media directions; reset/adjust them if they conflict. Legacy API remains insecure for multi-tenant use.
+
+### B2B preview endpoint
+
+POST /v1/packages/{package_id}/media-preview/{kind}, where kind is keynotes, video or podcast. Use an editor or reviewer X-API-Key. The server builds a schema-validated plan from the package's evidence using its configured Ollama endpoint, renders the binary and checks source versions again before returning. Evidence IDs are checked for membership, not factual entailment; a human must verify all outputs. It returns an unapproved review preview with Cache-Control: no-store, not a published asset. Consumers cannot call this endpoint. Use one API worker for the CPU pilot: concurrent preview requests in that process return 429. The endpoint is synchronous, with no durable job queue, artifact approval or storage yet. Do not deploy it to public production without those controls.
+
+### Tests
+
+From python_app: python -m unittest discover -s tests -v
+From kaas_api_starter: python -m unittest discover -s tests -v
+
+Tests cover layout bounds, editable PPT, speaker cleanup, two-speaker validation and explicit TTS failure. Live model and voice quality, video performance, and memory use still require benchmarking on the target VM. Fonts are currently English-oriented; multilingual fonts and voice mapping require additional work.

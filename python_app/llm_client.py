@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Tuple
 import requests
 
 from db import get_prompt_template
+from media_director import SCHEMAS, DIRECTION, local_options, validate_plan
 
 
 def test_oss_llm(provider: str, endpoint: str, api_key: str = "") -> Tuple[bool, List[str], str]:
@@ -73,9 +74,9 @@ def test_oss_llm(provider: str, endpoint: str, api_key: str = "") -> Tuple[bool,
 
 def _build_prompt(service_type: str, sources: List[Dict[str, Any]]) -> Tuple[str, str, float]:
     joined = "\n\n".join(
-        f"--- SOURCE {i + 1}: {s['title']} ---\n{s['content'][:2800]}"
+        f"--- SOURCE {i + 1}: {s['title']} ---\n{s['content'][:(7000 if service_type in SCHEMAS else 2800)]}"
         for i, s in enumerate(sources)
-    )[:6000]
+    )[:(14000 if service_type in SCHEMAS else 6000)]
 
     tpl = get_prompt_template(service_type)
     system_prompt = tpl["system_prompt"]
@@ -87,6 +88,9 @@ def _build_prompt(service_type: str, sources: List[Dict[str, Any]]) -> Tuple[str
     else:
         user_prompt = f"{user_template}\n\nSOURCES:\n{joined}"
 
+    if service_type in SCHEMAS:
+        system_prompt += "\n" + DIRECTION[service_type]
+        user_prompt += "\nUse this JSON schema: " + json.dumps(SCHEMAS[service_type].model_json_schema())
     return system_prompt, user_prompt, temperature
 
 
@@ -216,6 +220,8 @@ def generate_with_oss_llm(
     Returns (data_dict, engine_label, warning_message).
     """
     if provider == "heuristic":
+        if service_type in SCHEMAS:
+            raise ValueError("Media generation requires a configured LLM; heuristic media is disabled")
         return _heuristic_fallback(service_type, sources), "Built-in Python Heuristic", ""
 
     system_prompt, user_prompt, temperature = _build_prompt(service_type, sources)
@@ -241,7 +247,8 @@ def generate_with_oss_llm(
             r.raise_for_status()
             candidates = r.json().get("candidates", [])
             raw = candidates[0]["content"]["parts"][0]["text"]
-            return _extract_json(raw), f"Google AI ({model})", ""
+            result = _extract_json(raw)
+            return (validate_plan(service_type, result) if service_type in SCHEMAS else result), f"Google AI ({model})", ""
 
         if provider == "ollama":
             r = requests.post(
@@ -249,22 +256,24 @@ def generate_with_oss_llm(
                 json={
                     "model": model,
                     "stream": False,
-                    "format": "json",
-                    "options": {
+                    "format": SCHEMAS[service_type].model_json_schema() if service_type in SCHEMAS else "json",
+                    "options": local_options(service_type) if service_type in SCHEMAS else {
                         "num_ctx": 4096,
-                        "num_predict": 1100,
+                        "num_predict": 1600,
                         "temperature": temperature,
                     },
+                    **({"think": False} if model.lower().startswith("qwen3.5") else {}),
                     "messages": [
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},
                     ],
                 },
-                timeout=240,
+                timeout=900 if service_type in SCHEMAS else 240,
             )
             r.raise_for_status()
             raw = r.json()["message"]["content"]
-            return _extract_json(raw), f"Ollama ({model})", ""
+            result = _extract_json(raw)
+            return (validate_plan(service_type, result) if service_type in SCHEMAS else result), f"Ollama ({model})", ""
 
         headers = {"Content-Type": "application/json"}
         if api_key.strip():
@@ -275,7 +284,7 @@ def generate_with_oss_llm(
             json={
                 "model": model,
                 "temperature": temperature,
-                "max_tokens": 1100,
+                "max_tokens": 4096 if service_type in SCHEMAS else 1600,
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
@@ -285,7 +294,10 @@ def generate_with_oss_llm(
         )
         r.raise_for_status()
         raw = r.json()["choices"][0]["message"]["content"]
-        return _extract_json(raw), f"OSS LLM ({model})", ""
+        result = _extract_json(raw)
+        return (validate_plan(service_type, result) if service_type in SCHEMAS else result), f"OSS LLM ({model})", ""
     except Exception as exc:
+        if service_type in SCHEMAS:
+            raise RuntimeError("Media planning failed; retry with a configured model") from exc
         warning = f"OSS LLM ({model}) unreachable or failed ({exc}); used built-in Python fallback."
         return _heuristic_fallback(service_type, sources), "Python Fallback", warning
