@@ -1,4 +1,5 @@
 from datetime import datetime
+import os
 import time
 import streamlit as st
 
@@ -93,7 +94,7 @@ if "active_artifact_idx" not in st.session_state:
 if "llm_provider" not in st.session_state:
     st.session_state["llm_provider"] = "ollama"
 if "llm_endpoint" not in st.session_state:
-    st.session_state["llm_endpoint"] = "http://localhost:11434"
+    st.session_state["llm_endpoint"] = os.getenv("KAAS_OLLAMA_ENDPOINT", "http://localhost:11434")
 if "llm_model" not in st.session_state:
     st.session_state["llm_model"] = "qwen2.5:1.5b"
 if "llm_api_key" not in st.session_state:

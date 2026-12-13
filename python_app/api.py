@@ -1,5 +1,6 @@
 from typing import Any, Dict, List, Optional
 import base64
+import os
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
@@ -62,7 +63,7 @@ class TextSourceRequest(BaseModel):
 class GenerateRequest(BaseModel):
     source_ids: List[str] = Field(..., min_length=1)
     llm_provider: str = Field(default="ollama", description="google-ai | ollama | openai-compatible | heuristic")
-    llm_endpoint: str = Field(default="http://localhost:11434")
+    llm_endpoint: str = Field(default_factory=lambda: os.getenv("KAAS_OLLAMA_ENDPOINT", "http://localhost:11434"))
     llm_model: str = Field(default="qwen2.5:1.5b")
     llm_api_key: str = Field(default="", description="Required for google-ai or hosted OSS endpoints")
     include_binary_base64: bool = Field(

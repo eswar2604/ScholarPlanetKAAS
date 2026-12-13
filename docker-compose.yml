@@ -8,11 +8,14 @@ services:
     command: streamlit run app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true
     ports:
       - "172.17.0.1:8511:8501"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - scholarplanet_data:/data
     environment:
       - KAAS_DB_PATH=/data/spkaas.db
-      - KAAS_TTS_PROVIDER=edge
+      - KAAS_OLLAMA_ENDPOINT=http://host.docker.internal:11434
+      - KAAS_TTS_PROVIDER=gtts
     networks:
       - scholarplanet_net
 
@@ -25,11 +28,14 @@ services:
     command: uvicorn api:app --host 0.0.0.0 --port 8000
     ports:
       - "172.17.0.1:8011:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - scholarplanet_data:/data
     environment:
       - KAAS_DB_PATH=/data/spkaas.db
-      - KAAS_TTS_PROVIDER=edge
+      - KAAS_OLLAMA_ENDPOINT=http://host.docker.internal:11434
+      - KAAS_TTS_PROVIDER=gtts
     networks:
       - scholarplanet_net
 
