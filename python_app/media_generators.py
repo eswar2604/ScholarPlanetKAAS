@@ -232,16 +232,19 @@ def synthesize(text,speaker,emotion,directory,stem):
     local,remote=VOICE_MAP[speaker]
     provider=os.getenv("KAAS_TTS_PROVIDER","kokoro").lower()
     if provider=="kokoro":
-        import soundfile as sf
-        path=directory/(stem+".wav")
-        chunks=[np.asarray(audio,dtype=np.float32) for _,_,audio in kokoro_pipeline()(text,voice=local,speed=speed) if audio is not None]
-        if not chunks:
-            raise RuntimeError("Kokoro returned no speech")
-        sf.write(str(path),np.concatenate(chunks),24000)
-    elif provider=="edge":
+        try:
+            import soundfile as sf
+            path=directory/(stem+".wav")
+            chunks=[np.asarray(audio,dtype=np.float32) for _,_,audio in kokoro_pipeline()(text,voice=local,speed=speed) if audio is not None]
+            if not chunks:
+                raise RuntimeError("Kokoro returned no speech")
+            sf.write(str(path),np.concatenate(chunks),24000)
+        except ImportError:
+            provider="edge"
+    if provider=="edge":
         path=directory/(stem+".mp3")
         asyncio.run(edge_turn(text,remote,path,speed))
-    else:
+    elif provider!="kokoro":
         raise ValueError("KAAS_TTS_PROVIDER must be kokoro or edge")
     if not path.is_file() or path.stat().st_size==0:
         raise RuntimeError("Speech synthesis returned no audio")
