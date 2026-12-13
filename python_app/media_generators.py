@@ -243,9 +243,29 @@ def synthesize(text,speaker,emotion,directory,stem):
             provider="edge"
     if provider=="edge":
         path=directory/(stem+".mp3")
-        asyncio.run(edge_turn(text,remote,path,speed))
-    elif provider!="kokoro":
-        raise ValueError("KAAS_TTS_PROVIDER must be kokoro or edge")
+        try:
+            asyncio.run(edge_turn(text,remote,path,speed))
+        except Exception:
+            provider="gtts"
+    if provider=="gtts":
+        try:
+            from gtts import gTTS
+            path=directory/(stem+".mp3")
+            tld="co.uk" if speaker=="Alex" else "com"
+            gTTS(text=text,lang="en",tld=tld).save(str(path))
+        except Exception:
+            import subprocess
+            path=directory/(stem+".wav")
+            ps_script=(
+                "Add-Type -AssemblyName System.Speech; "
+                "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                f"$s.SetOutputToWaveFile('{str(path).replace(chr(39), chr(39)*2)}'); "
+                f"$s.Speak('{text.replace(chr(39), chr(39)*2)}'); "
+                "$s.Dispose()"
+            )
+            subprocess.run(["powershell","-NoProfile","-Command",ps_script],check=True,timeout=30)
+    elif provider not in {"kokoro","edge"}:
+        raise ValueError("KAAS_TTS_PROVIDER must be kokoro, edge, or gtts")
     if not path.is_file() or path.stat().st_size==0:
         raise RuntimeError("Speech synthesis returned no audio")
     return path
