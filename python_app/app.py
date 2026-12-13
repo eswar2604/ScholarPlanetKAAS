@@ -6,7 +6,9 @@ from db import (
     SERVICE_CONFIGS,
     TIER_CAPS,
     add_source,
+    clear_all_sources,
     deduct_credits,
+    delete_source,
     evaluate_policy_risk,
     get_balance,
     init_db,
@@ -18,6 +20,7 @@ from db import (
     sanction_application,
     save_prompt_template,
     submit_application,
+    update_source,
 )
 from llm_client import generate_with_oss_llm, test_oss_llm
 from media_generators import build_podcast_mp3, build_pptx_bytes, build_video_mp4
@@ -243,23 +246,74 @@ with tab_studio:
 
         sources = list_sources()
         selected_ids = []
-        st.markdown("**Select Sources for Generation:**")
-        for src in sources:
-            checked = st.checkbox(
-                f"{src['title']} ({src['word_count']} words)",
-                value=True,
-                key=f"chk_{src['id']}",
-            )
-            if checked:
-                selected_ids.append(src["id"])
+        if sources:
+            hdr_c1, hdr_c2 = st.columns([3, 1])
+            hdr_c1.markdown("**Select Sources for Generation:**")
+            if hdr_c2.button("🗑️ Clear", help="Remove all ingested sources"):
+                clear_all_sources()
+                st.rerun()
+
+            for src in sources:
+                sc1, sc2 = st.columns([6, 1])
+                checked = sc1.checkbox(
+                    f"{src['title']} ({src['word_count']} words)",
+                    value=True,
+                    key=f"chk_{src['id']}",
+                )
+                if sc2.button("✕", key=f"del_{src['id']}", help=f"Delete {src['title']}"):
+                    delete_source(src["id"])
+                    st.rerun()
+                if checked:
+                    selected_ids.append(src["id"])
+        else:
+            st.info("No sources ingested yet. Upload a PDF/TXT/MD or paste text above.")
 
         selected_sources = [s for s in sources if s["id"] in selected_ids]
-        if selected_sources:
-            with st.expander("Preview Extracted Source Text"):
-                st.text(selected_sources[0]["content"][:1200])
 
     with col_out:
-        st.subheader("Generate KaaS Outputs")
+        if selected_sources:
+            with st.expander("📄 Step 1: Review Extracted Outline & Edit Content (Before Generation)", expanded=True):
+                edit_idx = st.selectbox(
+                    "Source to Inspect / Edit",
+                    options=list(range(len(selected_sources))),
+                    format_func=lambda i: f"{selected_sources[i]['title']} ({selected_sources[i]['word_count']} words)",
+                    key="edit_source_select",
+                )
+                edit_src = selected_sources[edit_idx]
+
+                # Build concise outline from page markers / short heading lines / sentences
+                raw_lines = [ln.strip() for ln in edit_src["content"].splitlines() if ln.strip()]
+                outline_items = []
+                for ln in raw_lines:
+                    if ln.startswith("[Page ") or ln.startswith("#") or len(ln) <= 95:
+                        outline_items.append(ln[:140])
+                    else:
+                        first_sent = ln.split(".")[0].strip()
+                        if first_sent:
+                            outline_items.append(first_sent[:140] + ("..." if len(first_sent) > 140 else ""))
+                    if len(outline_items) >= 8:
+                        break
+
+                st.markdown("**Extracted File Outline:**")
+                if outline_items:
+                    for item in outline_items:
+                        st.markdown(f"- {item}")
+                else:
+                    st.caption("No outline lines detected yet.")
+
+                with st.form(f"edit_source_form_{edit_src['id']}"):
+                    new_src_title = st.text_input("Source Title", value=edit_src["title"])
+                    new_src_content = st.text_area(
+                        "Extracted Text (Edit or refine before generating Video, Podcast, Notes, Keynotes, or MCQs)",
+                        value=edit_src["content"],
+                        height=200,
+                    )
+                    if st.form_submit_button("💾 Save Edited Source", type="primary"):
+                        update_source(edit_src["id"], new_src_title, new_src_content)
+                        st.success(f"Updated '{new_src_title}' ({len(new_src_content.split())} words).")
+                        st.rerun()
+
+        st.subheader("Step 2: Generate KaaS Outputs")
         if balance < 60:
             st.warning(
                 f"Low credit balance ({balance} cr). Some pipelines like PPT-to-Video (60 cr) require more credits — apply in the 'Apply for Credits' tab."

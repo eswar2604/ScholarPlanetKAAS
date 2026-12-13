@@ -214,45 +214,15 @@ def init_db() -> None:
             ("TXN-9001", now_iso()),
         )
 
-    cur.execute("SELECT COUNT(*) FROM sources")
-    if cur.fetchone()[0] == 0:
-        seed_sources = [
-            (
-                "src-rag-01",
-                "Grounded RAG & Knowledge-as-a-Service Architecture.pdf",
-                "pdf",
-                (
-                    "Knowledge as a Service (KaaS) transforms static organizational documents into "
-                    "interactive, source-grounded intelligence. Unlike generic chatbots that rely on "
-                    "parametric memory and risk hallucination, a KaaS platform indexes verified sources "
-                    "into chunked stores with strict citation metadata. When a user requests Notes, "
-                    "Keynotes, MCQs, PPT-to-Video conversions, or a two-host Podcast, the orchestration "
-                    "layer retrieves relevant passages and attaches traceable source anchors. Because "
-                    "generating video and audio consumes far more compute than text notes, KaaS uses a "
-                    "Credits Sanctioner workflow to govern budgets fairly."
-                ),
-                92,
-                now_iso(),
-            ),
-            (
-                "src-finops-02",
-                "AI Compute Metering & Credit Sanctioning Policy.md",
-                "text",
-                (
-                    "Under the SPKAAS Credit Policy, every knowledge artifact is priced in standardized "
-                    "compute credits: Structured Notes cost 10 credits, Interactive MCQs cost 15 credits, "
-                    "Keynote PPT decks cost 25 credits, AI Podcasts cost 45 credits, and PPT-to-Video "
-                    "conversions cost 60 credits. Applications are categorized into Individual (cap 250), "
-                    "Academic (cap 1,000), Startup (cap 2,500), and Enterprise (cap 10,000). Sanctioners "
-                    "may approve full amounts, issue partial sanctions, or reject requests."
-                ),
-                74,
-                now_iso(),
-            ),
-        ]
-        cur.executemany(
-            "INSERT INTO sources (id, title, source_type, content, word_count, added_at) VALUES (?, ?, ?, ?, ?, ?)",
-            seed_sources,
+    cur.execute("DELETE FROM sources WHERE id IN ('src-rag-01', 'src-finops-02')")
+
+    for svc_key, p_cfg in DEFAULT_PROMPTS.items():
+        cur.execute(
+            """
+            INSERT OR IGNORE INTO prompt_templates (service_type, system_prompt, user_template, temperature, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (svc_key, p_cfg["system_prompt"], p_cfg["user_template"], p_cfg["temperature"], now_iso()),
         )
 
     cur.execute("SELECT COUNT(*) FROM applications")
@@ -339,15 +309,31 @@ def add_source(src_id: str, title: str, source_type: str, content: str, word_cou
         "INSERT INTO sources (id, title, source_type, content, word_count, added_at) VALUES (?, ?, ?, ?, ?, ?)",
         (src_id, title, source_type, content, word_count, now_iso()),
     )
-    for svc_key, p_cfg in DEFAULT_PROMPTS.items():
-        cur.execute(
-            """
-            INSERT OR IGNORE INTO prompt_templates (service_type, system_prompt, user_template, temperature, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (svc_key, p_cfg["system_prompt"], p_cfg["user_template"], p_cfg["temperature"], now_iso()),
-        )
+    conn.commit()
+    conn.close()
 
+
+def update_source(src_id: str, title: str, content: str) -> None:
+    conn = get_conn()
+    wc = len(content.split())
+    conn.execute(
+        "UPDATE sources SET title = ?, content = ?, word_count = ? WHERE id = ?",
+        (title.strip(), content.strip(), wc, src_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def delete_source(src_id: str) -> None:
+    conn = get_conn()
+    conn.execute("DELETE FROM sources WHERE id = ?", (src_id,))
+    conn.commit()
+    conn.close()
+
+
+def clear_all_sources() -> None:
+    conn = get_conn()
+    conn.execute("DELETE FROM sources")
     conn.commit()
     conn.close()
 
