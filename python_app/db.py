@@ -1,10 +1,11 @@
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
 
-DB_PATH = Path(__file__).parent / "spkaas.db"
+DB_PATH = Path(os.getenv("KAAS_DB_PATH", str(Path(__file__).parent / "spkaas.db")))
 
 SERVICE_CONFIGS: Dict[str, Dict[str, Any]] = {
     "notes": {
