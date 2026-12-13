@@ -54,8 +54,15 @@ def validate_plan(kind, data):
     else:
         for i, row in enumerate(rows, 1):
             row.slideNumber = i
-            if any(not x.strip() or len(x) > 110 for x in row.bullets):
-                raise ValueError("On-screen bullets must be nonblank and at most 110 characters")
+            cleaned_bullets = []
+            for x in row.bullets:
+                b = " ".join(x.split()).strip()
+                if not b:
+                    continue
+                if len(b) > 110:
+                    b = b[:107].rsplit(" ", 1)[0].rstrip(",;:") + "..."
+                cleaned_bullets.append(b)
+            row.bullets = cleaned_bullets or [row.title[:107]]
     return model.model_dump()
 
 def local_options(kind):
