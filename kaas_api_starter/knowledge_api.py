@@ -312,3 +312,98 @@ def media_preview(package_id: str, kind: Literal["keynotes", "video", "podcast"]
         fail(502, "Media preview generation failed; check server configuration")
     finally:
         _media_lock.release()
+
+
+# Explicit, tenant-scoped enrichment; no document content is forwarded.
+from enrichment import (Policy, PublicSearch, ChartData, PROVIDERS, enabled_on_server,
+                        read_policy, write_policy, search, chart_png, visual_png,
+                        append_visual_slide)
+from fastapi import Body
+
+_enrichment_lock = BoundedSemaphore(2)
+
+def require_provider(con,tenant,provider):
+    if provider not in read_policy(con,tenant) or provider not in enabled_on_server():
+        fail(403,"Provider not enabled for this tenant and server")
+
+@app.get("/v1/integrations")
+def integrations(p=Depends(roles("editor","reviewer"))):
+    with db() as con:
+        configured=read_policy(con,p["tenant"])
+    available=enabled_on_server()
+    return {"mode":"explicit_public_queries_only","providers":[
+        {"id":pid,**meta,"server_available":pid in available,"tenant_enabled":pid in configured and pid in available}
+        for pid,meta in PROVIDERS.items()]}
+
+@app.post("/v1/integrations/configure")
+def configure_integrations(req: Policy,p=Depends(roles("admin"))):
+    if not set(req.enabled_providers).issubset(enabled_on_server()):
+        fail(422,"One or more providers disabled on server")
+    with db() as con:
+        write_policy(con,p["tenant"],req.enabled_providers)
+    return {"enabled_providers":sorted(set(req.enabled_providers))}
+
+@app.post("/v1/enrich/search")
+def public_search(req: PublicSearch,p=Depends(roles("editor","reviewer"))):
+    with db() as con:
+        require_provider(con,p["tenant"],req.provider)
+    if not _enrichment_lock.acquire(blocking=False):
+        fail(429,"Enrichment worker busy")
+    try:
+        return {"mode":"external_candidates","results":search(req),"review_required":True}
+    except ValueError:
+        fail(422,"Invalid search or provider data")
+    except Exception:
+        fail(502,"External provider unavailable")
+    finally:
+        _enrichment_lock.release()
+
+@app.post("/v1/enrich/chart")
+def local_chart(req: ChartData,p=Depends(roles("editor","reviewer"))):
+    if not _enrichment_lock.acquire(blocking=False):
+        fail(429,"Chart worker busy")
+    try:
+        return Response(chart_png(req),media_type="image/png",headers={"Cache-Control":"no-store","X-KaaS-Review-Required":"true"})
+    except ValueError:
+        fail(422,"Invalid chart values")
+    finally:
+        _enrichment_lock.release()
+
+@app.post("/v1/packages/{package_id}/enriched-presentation-preview")
+def enriched_presentation(package_id:str,req:PublicSearch,p=Depends(roles("editor","reviewer"))):
+    if req.provider not in {"iconify","pexels"}:
+        fail(422,"Select a visual provider")
+    t=p["tenant"]
+    with db() as con:
+        row=package(con,t,package_id)
+        if changes(con,t,package_id):
+            fail(409,"Source changed; create a replacement package")
+        require_provider(con,t,req.provider)
+        evidence=json.loads(row["content"])["evidence"]
+        audience,objective=row["audience"],row["objective"]
+    if not _media_lock.acquire(blocking=False):
+        fail(429,"CPU media worker busy")
+    try:
+        from python_app.media_director import plan_from_evidence
+        from python_app.media_generators import build_pptx_bytes
+        candidates=search(req)
+        if not candidates:
+            fail(404,"No visual candidates")
+        # Only the explicit public query goes to the external provider.
+        # Local LLM sees package evidence, not unverified external claims.
+        candidate=candidates[0]
+        png=visual_png(candidate)
+        plan=plan_from_evidence("keynotes",evidence,audience,objective)
+        deck=append_visual_slide(build_pptx_bytes(objective,plan["slides"]),candidate,png)
+        with db() as con:
+            require_provider(con,t,req.provider)
+            if changes(con,t,package_id):
+                fail(409,"Source changed during generation")
+        return Response(deck,media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        headers={"Cache-Control":"no-store","X-KaaS-Review-Required":"true","Content-Disposition":'attachment; filename="enriched-review.pptx"'})
+    except HTTPException:
+        raise
+    except Exception:
+        fail(502,"Enriched presentation generation failed")
+    finally:
+        _media_lock.release()

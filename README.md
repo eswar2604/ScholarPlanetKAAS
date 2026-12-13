@@ -96,3 +96,39 @@ From python_app: python -m unittest discover -s tests -v
 From kaas_api_starter: python -m unittest discover -s tests -v
 
 Tests cover layout bounds, editable PPT, speaker cleanup, two-speaker validation and explicit TTS failure. Live model and voice quality, video performance, and memory use still require benchmarking on the target VM. Fonts are currently English-oriented; multilingual fonts and voice mapping require additional work.
+
+
+## SP Enrich — public API integrations (openapis branch)
+
+The private knowledge workflow remains the default. An editor/reviewer can make an explicit public search only after the server AND a tenant admin enable that provider. No package text, objective, source title, evidence or personal data is automatically sent to enrichment providers. The confirmation is a user attestation, not a DLP scanner; operators must prevent confidential queries.
+
+### Enable providers
+
+From the repository root, install both python_app and kaas_api_starter requirements. On Ubuntu install libcairo2 in addition to the previous media dependencies for icon rasterization. Set a descriptive User-Agent with an operator contact for public APIs.
+
+    export KAAS_ENRICH_PROVIDERS=iconify,wikidata,crossref,world_bank
+    export KAAS_ENRICH_USER_AGENT='ScholarPlanetKaaS/0.2 (contact: your operational email)'
+
+Add a strong admin key to KAAS_API_KEYS for each tenant that may manage providers, then POST /v1/integrations/configure with its X-API-Key and {"enabled_providers":["iconify","wikidata","crossref","world_bank"]}. Server settings cap tenant choices; no providers are enabled by default.
+
+Pexels remains off unless the operator separately configures PEXELS_API_KEY, includes pexels in KAAS_ENRICH_PROVIDERS and sets KAAS_PEXELS_TERMS_REVIEWED=1 after reviewing the intended API and commercial usage with Pexels. Do not commit credentials. This integration searches and embeds an attributed photograph, not stock media redistribution or model training. Review current provider terms, API limits, third-party rights and intended distribution before enabling. Iconify is restricted to Lucide; retain licence notices when distributing icons. Crossref metadata is not a full-text licence. World Bank indicator rights and original data-provider attribution require review.
+
+### Endpoints (API-first service on port 8001)
+
+| Method and route | Purpose |
+|---|---|
+| GET /v1/integrations | Provider availability and tenant policy |
+| POST /v1/integrations/configure | Admin-only tenant allowlist |
+| POST /v1/enrich/search | Public search; candidate metadata and provenance |
+| POST /v1/enrich/chart | Local PNG chart, no external request |
+| POST /v1/packages/{id}/enriched-presentation-preview | Source-grounded PPT plus separate external visual reference slide |
+
+Example public search: {"provider":"iconify","query":"renewable energy","public_query_confirmed":true,"limit":3}. For World Bank use a country/indicator pair such as "IND SP.POP.TOTL". Supported indicators: SP.POP.TOTL, NY.GDP.MKTP.CD, SE.ADT.LITR.ZS, EG.ELC.ACCS.ZS, SP.DYN.LE00.IN.
+
+The preview endpoint uses the same search payload with iconify or pexels, returns an editable PPTX, and appends one attributed image/icon reference slide (first matching result). It checks package freshness and tenant permission before and after generation. External results are not inserted into private evidence or sent to the LLM. They require review; retrieval timestamps and licence references are retained in candidate metadata and slide notes. The local chart endpoint accepts {"title":"Example","labels":["A","B"],"values":[3,6],"unit":"Count"} and returns PNG.
+
+### Boundaries
+
+The console includes a new Enrichment workspace. This is a synchronous pilot, not a production integration gateway. No durable caching, per-tenant rate quotas, persistent provenance catalogue, automated rights clearance, or provider live tests are included. Explicit query confirmation does not guarantee privacy. Enrichment is not yet used in video, audio or automatic research-grounded generation. Pexels video search is not implemented. The existing API-first and multimedia branches are preserved.
+
+Run: cd kaas_api_starter && python -m unittest discover -s tests -v.

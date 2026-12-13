@@ -8,7 +8,7 @@ st.title("Scholar Planet | Knowledge Operations")
 st.caption("Source → Transform → Assure → Publish → Maintain")
 base = os.environ.get("KAAS_API_URL", "http://127.0.0.1:8001").rstrip("/")
 key = st.sidebar.text_input("Role-specific API key", type="password")
-page = st.sidebar.radio("Workspace", ["Knowledge registry", "Transformation", "Assurance", "Distribution", "Change impact"])
+page = st.sidebar.radio("Workspace", ["Knowledge registry", "Transformation", "Assurance", "Distribution", "Change impact", "Enrichment"])
 if not key:
     st.info("Enter an editor, reviewer or consumer API key to use the pilot.")
     st.stop()
@@ -86,9 +86,65 @@ elif page == "Distribution":
             st.json(result)
     st.code("GET /v1/published/{package_id}\nX-API-Key: <tenant-consumer-key>")
     st.caption("API contract: " + base + "/docs")
-else:
+elif page == "Change impact":
     st.header("Knowledge change impact")
     result = call("GET", "/v1/impact")
     if result is not None:
         st.dataframe(result["dependencies"], use_container_width=True)
         st.caption("Stale publications are suspended. Create a new package from the latest source version and review it before publishing.")
+
+
+else:
+    st.header("Knowledge enrichment")
+    st.caption("Private by default. Only submit public, non-confidential search phrases.")
+    registry=call("GET","/v1/integrations")
+    if registry is not None:
+        st.dataframe(registry["providers"],use_container_width=True)
+        available=[p["id"] for p in registry["providers"] if p["server_available"]]
+        current=[p["id"] for p in registry["providers"] if p["tenant_enabled"]]
+        selected=st.multiselect("Tenant providers (admin only)",available,default=current)
+        if st.button("Save provider permissions"):
+            result=call("POST","/v1/integrations/configure",{"enabled_providers":selected})
+            if result is not None:
+                st.rerun()
+        if current:
+            provider=st.selectbox("Provider",current)
+            q=st.text_input("Public search phrase",max_chars=120)
+            confirmed=st.checkbox("I confirm this is public information, not customer source text or personal data.")
+            if st.button("Find external references",disabled=not (q and confirmed)):
+                result=call("POST","/v1/enrich/search",{"provider":provider,"query":q,"public_query_confirmed":True})
+                if result is not None:
+                    st.json(result)
+            if provider in ("iconify","pexels"):
+                pid=st.text_input("Package ID for optional visual supplement")
+                if st.button("Generate enriched PPT preview",disabled=not (q and confirmed and pid)):
+                    try:
+                        res=requests.post(base+f"/v1/packages/{pid}/enriched-presentation-preview",headers={"X-API-Key":key},
+                                          json={"provider":provider,"query":q,"public_query_confirmed":True,"limit":3},timeout=1000,allow_redirects=False)
+                        if res.ok:
+                            st.session_state["enriched_deck"]=(pid,res.content)
+                        else:
+                            st.error(f"Preview rejected ({res.status_code})")
+                    except requests.RequestException:
+                        st.error("Preview request failed")
+                # Avoid retaining confidential previews across key changes; download inline only.
+                if "enriched_deck" in st.session_state:
+                    old_id,data=st.session_state.pop("enriched_deck")
+                    if old_id==pid:
+                        st.download_button("Download review PPT",data,file_name="enriched-review.pptx",
+                                           mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")
+    st.subheader("Private local charts")
+    title=st.text_input("Chart title")
+    labels=st.text_input("Comma-separated labels")
+    values=st.text_input("Comma-separated numeric values")
+    if st.button("Render local chart",disabled=not (title and labels and values)):
+        try:
+            payload={"title":title,"labels":[x.strip() for x in labels.split(",")],"values":[float(x) for x in values.split(",")]}
+            res=requests.post(base+"/v1/enrich/chart",headers={"X-API-Key":key},json=payload,timeout=30,allow_redirects=False)
+            if res.ok:
+                st.image(res.content)
+                st.download_button("Download PNG",res.content,file_name="chart.png",mime="image/png")
+            else:
+                st.error(f"Chart rejected ({res.status_code})")
+        except (ValueError,requests.RequestException):
+            st.error("Invalid values or chart service unavailable")
