@@ -1,11 +1,13 @@
+import asyncio
 import io
 import tempfile
 import textwrap
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import edge_tts
 from gtts import gTTS
-from moviepy.editor import AudioFileClip, ImageClip, concatenate_videoclips
+from moviepy.editor import AudioFileClip, ImageClip, concatenate_audioclips, concatenate_videoclips
 from PIL import Image, ImageDraw, ImageFont
 from pptx import Presentation
 from pptx.dml.color import RGBColor
@@ -156,14 +158,55 @@ def build_video_mp4(scenes: List[Dict[str, Any]]) -> Optional[bytes]:
         return out_mp4.read_bytes()
 
 
+async def _synth_edge_turn(text: str, voice: str, out_path: Path) -> None:
+    communicate = edge_tts.Communicate(text, voice)
+    await communicate.save(str(out_path))
+
+
 def build_podcast_mp3(turns: List[Dict[str, Any]]) -> Optional[bytes]:
-    """Synthesize a playable .mp3 podcast from host dialogue turns."""
+    """
+    Synthesize a two-host playable .mp3 podcast using distinct neural voices
+    (Alex = en-US-AndrewNeural, Maya = en-US-AvaNeural) via edge-tts,
+    falling back to gTTS if needed.
+    """
     if not turns:
         return None
 
-    script_text = "\n".join(
-        f"{t.get('speaker', 'Host')} says: {t.get('text', '')}" for t in turns
-    )
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            audio_clips = []
+
+            async def _run_all() -> None:
+                for idx, turn in enumerate(turns):
+                    text = str(turn.get("text", "")).strip()
+                    if not text:
+                        continue
+                    speaker = str(turn.get("speaker", "Alex"))
+                    voice = "en-US-AvaNeural" if speaker == "Maya" else "en-US-AndrewNeural"
+                    part_path = tmp / f"turn_{idx}.mp3"
+                    await _synth_edge_turn(text, voice, part_path)
+
+            asyncio.run(_run_all())
+
+            for idx in range(len(turns)):
+                part_path = tmp / f"turn_{idx}.mp3"
+                if part_path.exists() and part_path.stat().st_size > 0:
+                    audio_clips.append(AudioFileClip(str(part_path)))
+
+            if audio_clips:
+                combined = concatenate_audioclips(audio_clips)
+                out_mp3 = tmp / "scholar_planet_podcast.mp3"
+                combined.write_audiofile(str(out_mp3), logger=None)
+                for c in audio_clips:
+                    c.close()
+                combined.close()
+                return out_mp3.read_bytes()
+    except Exception:
+        pass
+
+    # Fallback to gTTS
+    script_text = " ".join(str(t.get("text", "")) for t in turns)
     try:
         buf = io.BytesIO()
         tts = gTTS(text=script_text, lang="en")

@@ -10,9 +10,12 @@ from db import (
     get_balance,
     init_db,
     list_applications,
+    list_prompt_templates,
     list_sources,
     list_transactions,
+    reset_prompt_template,
     sanction_application,
+    save_prompt_template,
     submit_application,
 )
 from llm_client import generate_with_oss_llm, test_oss_llm
@@ -179,12 +182,13 @@ st.markdown(
 )
 
 # ---------------- MAIN TABS ----------------
-tab_studio, tab_apply, tab_sanctioner, tab_ledger = st.tabs(
+tab_studio, tab_apply, tab_sanctioner, tab_ledger, tab_admin = st.tabs(
     [
         "📚 KaaS Studio",
         "📝 Apply for Credits",
         f"🛡️ Sanctioner Console ({pending_count})",
         "📒 Credit Ledger",
+        "⚙️ Admin: Prompt Studio",
     ]
 )
 
@@ -544,3 +548,52 @@ with tab_ledger:
     m3.metric("Current Balance", f"{balance:,} cr")
 
     st.dataframe(txns, use_container_width=True, hide_index=True)
+
+# ================= TAB 5: ADMIN PROMPT STUDIO =================
+with tab_admin:
+    st.subheader("Admin Prompt Fine-Tuning Studio")
+    st.caption(
+        "Customize the System Prompt, User Prompt Template (keep `{sources}` and JSON schema intact), "
+        "and Temperature for each Scholar Planet service. Changes apply immediately to both the Studio UI and REST API."
+    )
+
+    templates = list_prompt_templates()
+    svc_keys = [t["service_type"] for t in templates]
+    selected_svc = st.selectbox(
+        "Select KaaS Service to Fine-Tune",
+        options=svc_keys,
+        format_func=lambda k: f"{SERVICE_CONFIGS[k]['name']} ({SERVICE_CONFIGS[k]['cost']} cr)",
+    )
+    active_tpl = next(t for t in templates if t["service_type"] == selected_svc)
+
+    with st.form(f"prompt_editor_{selected_svc}"):
+        new_sys = st.text_area(
+            "System Prompt (Persona, Style, Grounding Rules)",
+            value=active_tpl["system_prompt"],
+            height=120,
+        )
+        new_usr = st.text_area(
+            "User Prompt Template (must include `{sources}` placeholder and JSON output shape)",
+            value=active_tpl["user_template"],
+            height=180,
+        )
+        new_temp = st.slider(
+            "Temperature (0.0 = strict/factual, 0.7+ = more creative/conversational)",
+            min_value=0.0,
+            max_value=1.0,
+            value=float(active_tpl["temperature"]),
+            step=0.05,
+        )
+
+        col_save, col_reset = st.columns(2)
+        save_clicked = col_save.form_submit_button("💾 Save Prompt Changes", type="primary", use_container_width=True)
+        reset_clicked = col_reset.form_submit_button("↩️ Reset to Default", use_container_width=True)
+
+        if save_clicked:
+            save_prompt_template(selected_svc, new_sys, new_usr, new_temp)
+            st.success(f"Saved fine-tuned prompt for **{SERVICE_CONFIGS[selected_svc]['name']}**!")
+            st.rerun()
+        if reset_clicked:
+            reset_prompt_template(selected_svc)
+            st.info(f"Reset **{SERVICE_CONFIGS[selected_svc]['name']}** prompt to default.")
+            st.rerun()

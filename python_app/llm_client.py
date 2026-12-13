@@ -3,6 +3,8 @@ import re
 from typing import Any, Dict, List, Tuple
 import requests
 
+from db import get_prompt_template
+
 
 def test_oss_llm(provider: str, endpoint: str, api_key: str = "") -> Tuple[bool, List[str], str]:
     if provider == "heuristic":
@@ -69,47 +71,23 @@ def test_oss_llm(provider: str, endpoint: str, api_key: str = "") -> Tuple[bool,
         return False, [], f"Could not reach {base}: {exc}"
 
 
-def _build_prompt(service_type: str, sources: List[Dict[str, Any]]) -> str:
+def _build_prompt(service_type: str, sources: List[Dict[str, Any]]) -> Tuple[str, str, float]:
     joined = "\n\n".join(
         f"--- SOURCE {i + 1}: {s['title']} ---\n{s['content'][:2800]}"
         for i, s in enumerate(sources)
     )[:6000]
-    schemas = {
-        "notes": (
-            'Return ONLY valid JSON: {"summary": "...", '
-            '"keyTakeaways": ["...", "...", "...", "..."], '
-            '"glossary": [{"term": "...", "definition": "..."}]}'
-        ),
-        "keynotes": (
-            'Return ONLY valid JSON: {"slides": [{"slideNumber": 1, "title": "...", '
-            '"subtitle": "...", "bullets": ["...", "...", "..."], "speakerNotes": "..."}]} '
-            "(5 slides)."
-        ),
-        "mcqs": (
-            'Return ONLY valid JSON: {"questions": [{"id": "q1", "difficulty": "Easy", '
-            '"question": "...", "options": ["A", "B", "C", "D"], "correctIndex": 0, '
-            '"explanation": "..."}]} (4 questions).'
-        ),
-        "video": (
-            'Return ONLY valid JSON for a narrated PPT-to-Video deck: {"scenes": [{"slideNumber": 1, '
-            '"title": "...", "bullets": ["...", "..."], "narration": "2-sentence voiceover script", '
-            '"durationSec": 6}]} (5 scenes).'
-        ),
-        "podcast": (
-            'Return ONLY valid JSON for a two-host podcast (Alex = Host, Maya = AI Analyst): '
-            '{"turns": [{"speaker": "Alex", "role": "Host", "text": "..."}, '
-            '{"speaker": "Maya", "role": "AI Analyst", "text": "..."}]} (6 alternating turns).'
-        ),
-    }
 
-    return (
-        "You are Scholar Planet, an expert Knowledge-as-a-Service AI like Google NotebookLM.\n"
-        "CRITICAL RULE: Every summary, slide, MCQ question, video narration, and podcast line MUST be "
-        "strictly grounded in the specific facts inside SOURCES below. NEVER invent generic trivia "
-        "(such as capitals, planets, or unrelated facts).\n"
-        "Output strictly valid JSON.\n\n"
-        f"{schemas[service_type]}\n\nSOURCES:\n{joined}"
-    )
+    tpl = get_prompt_template(service_type)
+    system_prompt = tpl["system_prompt"]
+    user_template = tpl["user_template"]
+    temperature = float(tpl.get("temperature", 0.2))
+
+    if "{sources}" in user_template:
+        user_prompt = user_template.replace("{sources}", joined)
+    else:
+        user_prompt = f"{user_template}\n\nSOURCES:\n{joined}"
+
+    return system_prompt, user_prompt, temperature
 
 
 def _extract_json(raw: str) -> Dict[str, Any]:
@@ -240,7 +218,7 @@ def generate_with_oss_llm(
     if provider == "heuristic":
         return _heuristic_fallback(service_type, sources), "Built-in Python Heuristic", ""
 
-    prompt = _build_prompt(service_type, sources)
+    system_prompt, user_prompt, temperature = _build_prompt(service_type, sources)
     base = endpoint.rstrip("/")
 
     try:
@@ -248,13 +226,14 @@ def generate_with_oss_llm(
             if not api_key.strip():
                 raise ValueError("Google AI API key is missing")
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key.strip()}"
-            gen_cfg: Dict[str, Any] = {"temperature": 0.2}
+            gen_cfg: Dict[str, Any] = {"temperature": temperature}
             if "gemini" in model.lower():
                 gen_cfg["responseMimeType"] = "application/json"
             r = requests.post(
                 url,
                 json={
-                    "contents": [{"parts": [{"text": prompt}]}],
+                    "systemInstruction": {"parts": [{"text": system_prompt}]},
+                    "contents": [{"parts": [{"text": user_prompt}]}],
                     "generationConfig": gen_cfg,
                 },
                 timeout=60,
@@ -273,12 +252,12 @@ def generate_with_oss_llm(
                     "format": "json",
                     "options": {
                         "num_ctx": 4096,
-                        "num_predict": 900,
-                        "temperature": 0.2,
+                        "num_predict": 1100,
+                        "temperature": temperature,
                     },
                     "messages": [
-                        {"role": "system", "content": "Output strictly valid JSON."},
-                        {"role": "user", "content": prompt},
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
                     ],
                 },
                 timeout=240,
@@ -295,11 +274,11 @@ def generate_with_oss_llm(
             headers=headers,
             json={
                 "model": model,
-                "temperature": 0.2,
-                "max_tokens": 900,
+                "temperature": temperature,
+                "max_tokens": 1100,
                 "messages": [
-                    {"role": "system", "content": "Output strictly valid JSON."},
-                    {"role": "user", "content": prompt},
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
                 ],
             },
             timeout=240,

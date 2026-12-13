@@ -51,6 +51,77 @@ TIER_CAPS: Dict[str, int] = {
     "Enterprise": 10000,
 }
 
+DEFAULT_PROMPTS: Dict[str, Dict[str, Any]] = {
+    "notes": {
+        "system_prompt": (
+            "You are Scholar Planet, an expert academic and enterprise Knowledge-as-a-Service AI. "
+            "Ground every statement strictly in SOURCES. Output strictly valid JSON."
+        ),
+        "user_template": (
+            "Create clear, structured study notes from SOURCES.\n"
+            "Return ONLY valid JSON: {\"summary\": \"2-4 sentence executive summary\", "
+            "\"keyTakeaways\": [\"Takeaway 1 with [Source Title]\", \"Takeaway 2\", \"Takeaway 3\", \"Takeaway 4\"], "
+            "\"glossary\": [{\"term\": \"...\", \"definition\": \"...\"}]}\n\nSOURCES:\n{sources}"
+        ),
+        "temperature": 0.2,
+    },
+    "keynotes": {
+        "system_prompt": (
+            "You are Scholar Planet's presentation architect. Turn dense source material into "
+            "crisp, executive keynote slides with actionable speaker notes. Output strictly valid JSON."
+        ),
+        "user_template": (
+            "Create a 5-slide keynote deck strictly from SOURCES.\n"
+            "Return ONLY valid JSON: {\"slides\": [{\"slideNumber\": 1, \"title\": \"...\", "
+            "\"subtitle\": \"...\", \"bullets\": [\"...\", \"...\", \"...\"], \"speakerNotes\": \"...\"}]}\n\nSOURCES:\n{sources}"
+        ),
+        "temperature": 0.25,
+    },
+    "mcqs": {
+        "system_prompt": (
+            "You are Scholar Planet's assessment designer. Write unambiguous, source-grounded MCQs "
+            "with plausible distractors and clear explanations. NEVER invent unrelated trivia. Output strictly valid JSON."
+        ),
+        "user_template": (
+            "Create 4 multiple-choice questions strictly testing facts in SOURCES.\n"
+            "Return ONLY valid JSON: {\"questions\": [{\"id\": \"q1\", \"difficulty\": \"Easy\", "
+            "\"question\": \"...\", \"options\": [\"A\", \"B\", \"C\", \"D\"], \"correctIndex\": 0, "
+            "\"explanation\": \"...\"}]}\n\nSOURCES:\n{sources}"
+        ),
+        "temperature": 0.2,
+    },
+    "video": {
+        "system_prompt": (
+            "You are Scholar Planet's video scriptwriter. Convert source concepts into visual slides "
+            "with natural, engaging 2-sentence spoken narration per scene. Output strictly valid JSON."
+        ),
+        "user_template": (
+            "Create a 5-scene narrated PPT-to-Video storyboard strictly from SOURCES.\n"
+            "Return ONLY valid JSON: {\"scenes\": [{\"slideNumber\": 1, \"title\": \"...\", "
+            "\"bullets\": [\"...\", \"...\"], \"narration\": \"Spoken voiceover script (2 natural sentences)\", "
+            "\"durationSec\": 7}]}\n\nSOURCES:\n{sources}"
+        ),
+        "temperature": 0.3,
+    },
+    "podcast": {
+        "system_prompt": (
+            "You are the showrunner for Scholar Planet Deep Dive, a NotebookLM-style two-host podcast. "
+            "Alex is the curious, energetic host who asks sharp follow-up questions and uses relatable analogies. "
+            "Maya is the domain analyst who breaks down specific facts, examples, and nuances directly from SOURCES. "
+            "Make the conversation lively, natural, and deeply informative—avoid robotic phrasing or generic filler. "
+            "Output strictly valid JSON."
+        ),
+        "user_template": (
+            "Write an engaging 8-turn podcast episode between Alex (Host) and Maya (AI Analyst) unpacking SOURCES.\n"
+            "Include: (1) an engaging hook, (2) 2-3 specific insights/examples directly from SOURCES, "
+            "(3) a natural clarifying question from Alex, and (4) a memorable closing takeaway.\n"
+            "Return ONLY valid JSON: {\"turns\": [{\"speaker\": \"Alex\", \"role\": \"Host\", \"text\": \"...\"}, "
+            "{\"speaker\": \"Maya\", \"role\": \"AI Analyst\", \"text\": \"...\"}]}\n\nSOURCES:\n{sources}"
+        ),
+        "temperature": 0.55,
+    },
+}
+
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -117,6 +188,17 @@ def init_db() -> None:
             description TEXT NOT NULL,
             service_type TEXT,
             timestamp TEXT NOT NULL
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS prompt_templates (
+            service_type TEXT PRIMARY KEY,
+            system_prompt TEXT NOT NULL,
+            user_template TEXT NOT NULL,
+            temperature REAL NOT NULL,
+            updated_at TEXT NOT NULL
         )
         """
     )
@@ -223,6 +305,15 @@ def init_db() -> None:
             seed_apps,
         )
 
+    for svc_key, p_cfg in DEFAULT_PROMPTS.items():
+        cur.execute(
+            """
+            INSERT OR IGNORE INTO prompt_templates (service_type, system_prompt, user_template, temperature, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (svc_key, p_cfg["system_prompt"], p_cfg["user_template"], p_cfg["temperature"], now_iso()),
+        )
+
     conn.commit()
     conn.close()
 
@@ -248,6 +339,15 @@ def add_source(src_id: str, title: str, source_type: str, content: str, word_cou
         "INSERT INTO sources (id, title, source_type, content, word_count, added_at) VALUES (?, ?, ?, ?, ?, ?)",
         (src_id, title, source_type, content, word_count, now_iso()),
     )
+    for svc_key, p_cfg in DEFAULT_PROMPTS.items():
+        cur.execute(
+            """
+            INSERT OR IGNORE INTO prompt_templates (service_type, system_prompt, user_template, temperature, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (svc_key, p_cfg["system_prompt"], p_cfg["user_template"], p_cfg["temperature"], now_iso()),
+        )
+
     conn.commit()
     conn.close()
 
@@ -269,6 +369,15 @@ def deduct_credits(amount: int, description: str, service_type: str) -> int:
         """,
         (txn_id, -amount, new_bal, description, service_type, now_iso()),
     )
+    for svc_key, p_cfg in DEFAULT_PROMPTS.items():
+        cur.execute(
+            """
+            INSERT OR IGNORE INTO prompt_templates (service_type, system_prompt, user_template, temperature, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (svc_key, p_cfg["system_prompt"], p_cfg["user_template"], p_cfg["temperature"], now_iso()),
+        )
+
     conn.commit()
     conn.close()
     return new_bal
@@ -322,6 +431,15 @@ def submit_application(
             now_iso(),
         ),
     )
+    for svc_key, p_cfg in DEFAULT_PROMPTS.items():
+        cur.execute(
+            """
+            INSERT OR IGNORE INTO prompt_templates (service_type, system_prompt, user_template, temperature, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (svc_key, p_cfg["system_prompt"], p_cfg["user_template"], p_cfg["temperature"], now_iso()),
+        )
+
     conn.commit()
     conn.close()
     return app_id
@@ -365,6 +483,15 @@ def sanction_application(
             (txn_id, granted, new_bal, f"Sanctioned credits for {app_id} ({decision})", now_iso()),
         )
 
+    for svc_key, p_cfg in DEFAULT_PROMPTS.items():
+        cur.execute(
+            """
+            INSERT OR IGNORE INTO prompt_templates (service_type, system_prompt, user_template, temperature, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (svc_key, p_cfg["system_prompt"], p_cfg["user_template"], p_cfg["temperature"], now_iso()),
+        )
+
     conn.commit()
     conn.close()
     return new_bal
@@ -375,6 +502,56 @@ def list_transactions() -> List[Dict[str, Any]]:
     rows = conn.execute("SELECT * FROM transactions ORDER BY timestamp DESC").fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+def get_prompt_template(service_type: str) -> Dict[str, Any]:
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT * FROM prompt_templates WHERE service_type = ?", (service_type,)
+    ).fetchone()
+    conn.close()
+    if row:
+        return dict(row)
+    d = DEFAULT_PROMPTS[service_type]
+    return {
+        "service_type": service_type,
+        "system_prompt": d["system_prompt"],
+        "user_template": d["user_template"],
+        "temperature": d["temperature"],
+    }
+
+
+def list_prompt_templates() -> List[Dict[str, Any]]:
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM prompt_templates").fetchall()
+    conn.close()
+    by_key = {r["service_type"]: dict(r) for r in rows}
+    return [by_key.get(k, get_prompt_template(k)) for k in SERVICE_CONFIGS.keys()]
+
+
+def save_prompt_template(
+    service_type: str, system_prompt: str, user_template: str, temperature: float
+) -> None:
+    conn = get_conn()
+    conn.execute(
+        """
+        INSERT INTO prompt_templates (service_type, system_prompt, user_template, temperature, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(service_type) DO UPDATE SET
+            system_prompt = excluded.system_prompt,
+            user_template = excluded.user_template,
+            temperature = excluded.temperature,
+            updated_at = excluded.updated_at
+        """,
+        (service_type, system_prompt, user_template, float(temperature), now_iso()),
+    )
+    conn.commit()
+    conn.close()
+
+
+def reset_prompt_template(service_type: str) -> None:
+    d = DEFAULT_PROMPTS[service_type]
+    save_prompt_template(service_type, d["system_prompt"], d["user_template"], d["temperature"])
 
 
 def evaluate_policy_risk(tier: str, requested_credits: int) -> Dict[str, Any]:
