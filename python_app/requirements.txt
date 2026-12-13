@@ -10,5 +10,6 @@ gTTS>=2.5.0
 requests>=2.31.0
 pydantic>=2,<3
 numpy>=1.24,<2
+pyarrow>=14,<20
 edge-tts>=6.1
 imageio-ffmpeg>=0.4
