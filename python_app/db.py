@@ -1,9 +1,12 @@
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 DB_PATH = Path(os.getenv("KAAS_DB_PATH", str(Path(__file__).parent / "spkaas.db")))
 
@@ -203,6 +206,31 @@ def init_db() -> None:
         )
         """
     )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            user_id TEXT PRIMARY KEY,
+            email TEXT UNIQUE NOT NULL,
+            full_name TEXT NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('user', 'admin')),
+            password_hash TEXT NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS ai_settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            provider TEXT NOT NULL,
+            endpoint TEXT NOT NULL,
+            model TEXT NOT NULL,
+            api_key TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
 
     cur.execute("SELECT COUNT(*) FROM wallet")
     if cur.fetchone()[0] == 0:
@@ -224,6 +252,36 @@ def init_db() -> None:
             VALUES (?, ?, ?, ?, ?)
             """,
             (svc_key, p_cfg["system_prompt"], p_cfg["user_template"], p_cfg["temperature"], now_iso()),
+        )
+
+    # Seed strict dummy IDs for User & Admin
+    cur.execute("SELECT COUNT(*) FROM users")
+    if cur.fetchone()[0] == 0:
+        cur.execute(
+            """
+            INSERT INTO users (user_id, email, full_name, role, password_hash, is_active, created_at)
+            VALUES (?, ?, ?, 'user', ?, 1, ?)
+            """,
+            ("SP-USER-001", "user@scholarplanet.tech", "Elena Vance (Scholar)", _hash_password("User@1234"), now_iso()),
+        )
+        cur.execute(
+            """
+            INSERT INTO users (user_id, email, full_name, role, password_hash, is_active, created_at)
+            VALUES (?, ?, ?, 'admin', ?, 1, ?)
+            """,
+            ("SP-ADMIN-001", "admin@scholarplanet.tech", "Dr. Vikram Rao (Admin)", _hash_password("Admin@1234"), now_iso()),
+        )
+
+    # Seed Admin AI settings (default Ollama; Admin can switch to Google Gemini + save API Key)
+    cur.execute("SELECT COUNT(*) FROM ai_settings")
+    if cur.fetchone()[0] == 0:
+        default_ep = os.getenv("KAAS_OLLAMA_ENDPOINT", "http://localhost:11434")
+        cur.execute(
+            """
+            INSERT INTO ai_settings (id, provider, endpoint, model, api_key, updated_at)
+            VALUES (1, 'ollama', ?, 'qwen2.5:1.5b', '', ?)
+            """,
+            (default_ep, now_iso()),
         )
 
     cur.execute("SELECT COUNT(*) FROM applications")
@@ -283,6 +341,36 @@ def init_db() -> None:
             VALUES (?, ?, ?, ?, ?)
             """,
             (svc_key, p_cfg["system_prompt"], p_cfg["user_template"], p_cfg["temperature"], now_iso()),
+        )
+
+    # Seed strict dummy IDs for User & Admin
+    cur.execute("SELECT COUNT(*) FROM users")
+    if cur.fetchone()[0] == 0:
+        cur.execute(
+            """
+            INSERT INTO users (user_id, email, full_name, role, password_hash, is_active, created_at)
+            VALUES (?, ?, ?, 'user', ?, 1, ?)
+            """,
+            ("SP-USER-001", "user@scholarplanet.tech", "Elena Vance (Scholar)", _hash_password("User@1234"), now_iso()),
+        )
+        cur.execute(
+            """
+            INSERT INTO users (user_id, email, full_name, role, password_hash, is_active, created_at)
+            VALUES (?, ?, ?, 'admin', ?, 1, ?)
+            """,
+            ("SP-ADMIN-001", "admin@scholarplanet.tech", "Dr. Vikram Rao (Admin)", _hash_password("Admin@1234"), now_iso()),
+        )
+
+    # Seed Admin AI settings (default Ollama; Admin can switch to Google Gemini + save API Key)
+    cur.execute("SELECT COUNT(*) FROM ai_settings")
+    if cur.fetchone()[0] == 0:
+        default_ep = os.getenv("KAAS_OLLAMA_ENDPOINT", "http://localhost:11434")
+        cur.execute(
+            """
+            INSERT INTO ai_settings (id, provider, endpoint, model, api_key, updated_at)
+            VALUES (1, 'ollama', ?, 'qwen2.5:1.5b', '', ?)
+            """,
+            (default_ep, now_iso()),
         )
 
     conn.commit()
@@ -365,6 +453,36 @@ def deduct_credits(amount: int, description: str, service_type: str) -> int:
             (svc_key, p_cfg["system_prompt"], p_cfg["user_template"], p_cfg["temperature"], now_iso()),
         )
 
+    # Seed strict dummy IDs for User & Admin
+    cur.execute("SELECT COUNT(*) FROM users")
+    if cur.fetchone()[0] == 0:
+        cur.execute(
+            """
+            INSERT INTO users (user_id, email, full_name, role, password_hash, is_active, created_at)
+            VALUES (?, ?, ?, 'user', ?, 1, ?)
+            """,
+            ("SP-USER-001", "user@scholarplanet.tech", "Elena Vance (Scholar)", _hash_password("User@1234"), now_iso()),
+        )
+        cur.execute(
+            """
+            INSERT INTO users (user_id, email, full_name, role, password_hash, is_active, created_at)
+            VALUES (?, ?, ?, 'admin', ?, 1, ?)
+            """,
+            ("SP-ADMIN-001", "admin@scholarplanet.tech", "Dr. Vikram Rao (Admin)", _hash_password("Admin@1234"), now_iso()),
+        )
+
+    # Seed Admin AI settings (default Ollama; Admin can switch to Google Gemini + save API Key)
+    cur.execute("SELECT COUNT(*) FROM ai_settings")
+    if cur.fetchone()[0] == 0:
+        default_ep = os.getenv("KAAS_OLLAMA_ENDPOINT", "http://localhost:11434")
+        cur.execute(
+            """
+            INSERT INTO ai_settings (id, provider, endpoint, model, api_key, updated_at)
+            VALUES (1, 'ollama', ?, 'qwen2.5:1.5b', '', ?)
+            """,
+            (default_ep, now_iso()),
+        )
+
     conn.commit()
     conn.close()
     return new_bal
@@ -427,6 +545,36 @@ def submit_application(
             (svc_key, p_cfg["system_prompt"], p_cfg["user_template"], p_cfg["temperature"], now_iso()),
         )
 
+    # Seed strict dummy IDs for User & Admin
+    cur.execute("SELECT COUNT(*) FROM users")
+    if cur.fetchone()[0] == 0:
+        cur.execute(
+            """
+            INSERT INTO users (user_id, email, full_name, role, password_hash, is_active, created_at)
+            VALUES (?, ?, ?, 'user', ?, 1, ?)
+            """,
+            ("SP-USER-001", "user@scholarplanet.tech", "Elena Vance (Scholar)", _hash_password("User@1234"), now_iso()),
+        )
+        cur.execute(
+            """
+            INSERT INTO users (user_id, email, full_name, role, password_hash, is_active, created_at)
+            VALUES (?, ?, ?, 'admin', ?, 1, ?)
+            """,
+            ("SP-ADMIN-001", "admin@scholarplanet.tech", "Dr. Vikram Rao (Admin)", _hash_password("Admin@1234"), now_iso()),
+        )
+
+    # Seed Admin AI settings (default Ollama; Admin can switch to Google Gemini + save API Key)
+    cur.execute("SELECT COUNT(*) FROM ai_settings")
+    if cur.fetchone()[0] == 0:
+        default_ep = os.getenv("KAAS_OLLAMA_ENDPOINT", "http://localhost:11434")
+        cur.execute(
+            """
+            INSERT INTO ai_settings (id, provider, endpoint, model, api_key, updated_at)
+            VALUES (1, 'ollama', ?, 'qwen2.5:1.5b', '', ?)
+            """,
+            (default_ep, now_iso()),
+        )
+
     conn.commit()
     conn.close()
     return app_id
@@ -477,6 +625,36 @@ def sanction_application(
             VALUES (?, ?, ?, ?, ?)
             """,
             (svc_key, p_cfg["system_prompt"], p_cfg["user_template"], p_cfg["temperature"], now_iso()),
+        )
+
+    # Seed strict dummy IDs for User & Admin
+    cur.execute("SELECT COUNT(*) FROM users")
+    if cur.fetchone()[0] == 0:
+        cur.execute(
+            """
+            INSERT INTO users (user_id, email, full_name, role, password_hash, is_active, created_at)
+            VALUES (?, ?, ?, 'user', ?, 1, ?)
+            """,
+            ("SP-USER-001", "user@scholarplanet.tech", "Elena Vance (Scholar)", _hash_password("User@1234"), now_iso()),
+        )
+        cur.execute(
+            """
+            INSERT INTO users (user_id, email, full_name, role, password_hash, is_active, created_at)
+            VALUES (?, ?, ?, 'admin', ?, 1, ?)
+            """,
+            ("SP-ADMIN-001", "admin@scholarplanet.tech", "Dr. Vikram Rao (Admin)", _hash_password("Admin@1234"), now_iso()),
+        )
+
+    # Seed Admin AI settings (default Ollama; Admin can switch to Google Gemini + save API Key)
+    cur.execute("SELECT COUNT(*) FROM ai_settings")
+    if cur.fetchone()[0] == 0:
+        default_ep = os.getenv("KAAS_OLLAMA_ENDPOINT", "http://localhost:11434")
+        cur.execute(
+            """
+            INSERT INTO ai_settings (id, provider, endpoint, model, api_key, updated_at)
+            VALUES (1, 'ollama', ?, 'qwen2.5:1.5b', '', ?)
+            """,
+            (default_ep, now_iso()),
         )
 
     conn.commit()
@@ -539,6 +717,75 @@ def save_prompt_template(
 def reset_prompt_template(service_type: str) -> None:
     d = DEFAULT_PROMPTS[service_type]
     save_prompt_template(service_type, d["system_prompt"], d["user_template"], d["temperature"])
+
+
+def _hash_password(password: str, salt: Optional[str] = None) -> str:
+    salt_hex = salt or secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_hex.encode("utf-8"), 120_000)
+    return f"{salt_hex}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        salt_hex, expected_hex = stored_hash.split("$", 1)
+        candidate = _hash_password(password, salt_hex).split("$", 1)[1]
+        return hmac.compare_digest(candidate, expected_hex)
+    except Exception:
+        return False
+
+
+def authenticate_user(identifier: str, password: str, required_role: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    ident = identifier.strip()
+    if not ident or not password:
+        return None
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT * FROM users WHERE (lower(email) = lower(?) OR upper(user_id) = upper(?)) AND is_active = 1",
+        (ident, ident),
+    ).fetchone()
+    conn.close()
+    if not row:
+        return None
+    user = dict(row)
+    if required_role and user["role"] != required_role:
+        return None
+    if not verify_password(password, user["password_hash"]):
+        return None
+    user.pop("password_hash", None)
+    return user
+
+
+def get_ai_settings() -> Dict[str, Any]:
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM ai_settings WHERE id = 1").fetchone()
+    conn.close()
+    if row:
+        return dict(row)
+    return {
+        "provider": "ollama",
+        "endpoint": os.getenv("KAAS_OLLAMA_ENDPOINT", "http://localhost:11434"),
+        "model": "qwen2.5:1.5b",
+        "api_key": "",
+    }
+
+
+def save_ai_settings(provider: str, endpoint: str, model: str, api_key: str) -> None:
+    conn = get_conn()
+    conn.execute(
+        """
+        INSERT INTO ai_settings (id, provider, endpoint, model, api_key, updated_at)
+        VALUES (1, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            provider = excluded.provider,
+            endpoint = excluded.endpoint,
+            model = excluded.model,
+            api_key = excluded.api_key,
+            updated_at = excluded.updated_at
+        """,
+        (provider, endpoint.strip(), model.strip(), api_key.strip(), now_iso()),
+    )
+    conn.commit()
+    conn.close()
 
 
 def evaluate_policy_risk(tier: str, requested_credits: int) -> Dict[str, Any]:
