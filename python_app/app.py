@@ -95,7 +95,7 @@ if "llm_provider" not in st.session_state:
 if "llm_endpoint" not in st.session_state:
     st.session_state["llm_endpoint"] = "http://localhost:11434"
 if "llm_model" not in st.session_state:
-    st.session_state["llm_model"] = "qwen3.5:4b"
+    st.session_state["llm_model"] = "qwen2.5:1.5b"
 if "llm_api_key" not in st.session_state:
     st.session_state["llm_api_key"] = ""
 if "discovered_models" not in st.session_state:
@@ -150,7 +150,7 @@ with st.sidebar:
             api_key = ""
             if provider == "openai-compatible":
                 api_key = st.text_input("API Key (optional)", type="password", key="llm_api_key")
-            default_models = ["qwen3.5:4b", "qwen3.5:9b", "gemma3:4b", "qwen3.5:2b"]
+            default_models = ["qwen2.5:1.5b", "gemma4:12b", "llama3.2:3b", "llama3.2:1b"]
 
         model_options = st.session_state["discovered_models"] or default_models
         model = st.text_input("Model Name", value=st.session_state["llm_model"], key="llm_model")

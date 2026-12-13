@@ -298,6 +298,6 @@ def generate_with_oss_llm(
         return (validate_plan(service_type, result) if service_type in SCHEMAS else result), f"OSS LLM ({model})", ""
     except Exception as exc:
         if service_type in SCHEMAS:
-            raise RuntimeError("Media planning failed; retry with a configured model") from exc
+            raise RuntimeError(f"Media planning failed ({exc}); verify model is installed or retry") from exc
         warning = f"OSS LLM ({model}) unreachable or failed ({exc}); used built-in Python fallback."
         return _heuristic_fallback(service_type, sources), "Python Fallback", warning

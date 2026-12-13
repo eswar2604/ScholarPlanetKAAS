@@ -63,7 +63,7 @@ class GenerateRequest(BaseModel):
     source_ids: List[str] = Field(..., min_length=1)
     llm_provider: str = Field(default="ollama", description="google-ai | ollama | openai-compatible | heuristic")
     llm_endpoint: str = Field(default="http://localhost:11434")
-    llm_model: str = Field(default="qwen3.5:4b")
+    llm_model: str = Field(default="qwen2.5:1.5b")
     llm_api_key: str = Field(default="", description="Required for google-ai or hosted OSS endpoints")
     include_binary_base64: bool = Field(
         default=False,

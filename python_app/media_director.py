@@ -74,7 +74,7 @@ def plan_from_evidence(kind, evidence, audience, objective):
     allowed = {e["id"] for e in evidence}
     source = json.dumps([{"id":e["id"],"text":e["text"]} for e in evidence[:12]], ensure_ascii=False)
     allowed = {e["id"] for e in evidence[:12]}
-    model = os.getenv("KAAS_OLLAMA_MODEL", "qwen3.5:4b")
+    model = os.getenv("KAAS_OLLAMA_MODEL", "qwen2.5:1.5b")
     endpoint = os.getenv("KAAS_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
     payload = {
         "model": model, "stream": False, "format": schema.model_json_schema(),
