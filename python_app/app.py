@@ -1,4 +1,5 @@
 from datetime import datetime
+import time
 import streamlit as st
 
 from db import (
@@ -205,14 +206,25 @@ with tab_studio:
         )
         if uploaded is not None:
             if st.button(f"Ingest '{uploaded.name}'", type="primary", use_container_width=True):
-                with st.spinner("Extracting clean text..."):
-                    g_key = st.session_state.get("llm_api_key", "") if st.session_state.get("llm_provider") == "google-ai" else ""
-                    txt, wc, pages = extract_text_from_upload(uploaded.name, uploaded.getvalue(), google_api_key=g_key)
-                    src_id = f"src-{int(datetime.now().timestamp() * 1000)}"
-                    src_type = "pdf" if uploaded.name.lower().endswith(".pdf") else "text"
-                    add_source(src_id, uploaded.name, src_type, txt, wc)
+                ingest_logs = []
+                ingest_bar = st.progress(10, text="10% — Reading uploaded file...")
+                ingest_logs.append(f"[{datetime.now().strftime('%H:%M:%S')}] 10% Reading {uploaded.name} ({len(uploaded.getvalue()):,} bytes)")
+                g_key = st.session_state.get("llm_api_key", "") if st.session_state.get("llm_provider") == "google-ai" else ""
+                ingest_bar.progress(40, text="40% — Extracting text / running Vision OCR if scanned...")
+                ingest_logs.append(f"[{datetime.now().strftime('%H:%M:%S')}] 40% Extracting text (PyMuPDF + Vision OCR fallback)")
+                txt, wc, pages = extract_text_from_upload(uploaded.name, uploaded.getvalue(), google_api_key=g_key)
+                ingest_bar.progress(85, text="85% — Saving source to SQLite...")
+                src_id = f"src-{int(datetime.now().timestamp() * 1000)}"
+                src_type = "pdf" if uploaded.name.lower().endswith(".pdf") else "text"
+                add_source(src_id, uploaded.name, src_type, txt, wc)
+                ingest_logs.append(f"[{datetime.now().strftime('%H:%M:%S')}] 100% Stored {wc:,} words across {pages} page(s)")
+                ingest_bar.progress(100, text=f"100% — Extracted {wc:,} words ({pages} page(s))")
+                st.session_state["last_ingest_logs"] = ingest_logs
                 st.success(f"Extracted {wc:,} words ({pages} page(s)).")
                 st.rerun()
+        if st.session_state.get("last_ingest_logs"):
+            with st.expander("📋 Last Ingestion Logs", expanded=False):
+                st.code("\n".join(st.session_state["last_ingest_logs"]), language="text")
 
         with st.expander("Or Paste Custom Text / Notes"):
             p_title = st.text_input("Source Title", placeholder="e.g., Lecture 5 Summary")
@@ -255,6 +267,7 @@ with tab_studio:
 
         btn_cols = st.columns(5)
         svc_order = ["notes", "keynotes", "mcqs", "video", "podcast"]
+        triggered_svc = None
 
         for col, svc_key in zip(btn_cols, svc_order):
             cfg = SERVICE_CONFIGS[svc_key]
@@ -267,61 +280,101 @@ with tab_studio:
                     use_container_width=True,
                     help=cfg["description"],
                 ):
-                    has_real_text = any(
-                        s["word_count"] >= 25 and not s["content"].startswith("No selectable text")
-                        for s in selected_sources
+                    triggered_svc = svc_key
+
+        if triggered_svc is not None:
+            svc_key = triggered_svc
+            cfg = SERVICE_CONFIGS[svc_key]
+            has_real_text = any(
+                s["word_count"] >= 25 and not s["content"].startswith("No selectable text")
+                for s in selected_sources
+            )
+            if not has_real_text:
+                st.error("Selected source(s) have no readable text yet. Re-upload the PDF (Vision OCR is now enabled) or paste text.")
+                st.stop()
+
+            t_start = time.perf_counter()
+            task_logs = []
+
+            def log_step(pct: int, msg: str, bar_obj: "st.delta_generator.DeltaGenerator", log_area: "st.delta_generator.DeltaGenerator") -> None:
+                ts = datetime.now().strftime("%H:%M:%S")
+                line = f"[{ts}] [{pct:3d}%] {msg}"
+                task_logs.append(line)
+                bar_obj.progress(pct, text=f"{pct}% — {msg}")
+                log_area.code("\n".join(task_logs), language="text")
+
+            with st.status(f"Running {cfg['name']} Pipeline...", expanded=True) as status_box:
+                pbar = st.progress(0, text="0% — Initializing pipeline...")
+                log_view = st.empty()
+
+                try:
+                    total_words = sum(s["word_count"] for s in selected_sources)
+                    log_step(10, f"Validated balance ({balance} cr) and {len(selected_sources)} source(s) ({total_words:,} words)", pbar, log_view)
+
+                    log_step(30, f"Calling {st.session_state['llm_provider']} ({st.session_state['llm_model']}) with Admin prompt...", pbar, log_view)
+                    data, engine_label, warning = generate_with_oss_llm(
+                        svc_key,
+                        selected_sources,
+                        st.session_state["llm_provider"],
+                        st.session_state["llm_endpoint"],
+                        st.session_state["llm_model"],
+                        st.session_state.get("llm_api_key", ""),
                     )
-                    if not has_real_text:
-                        st.error("Selected source(s) have no readable text yet. Re-upload the PDF (Vision OCR is now enabled) or paste text.")
-                        st.stop()
-                    with st.spinner(f"Generating {cfg['name']} via {st.session_state['llm_model']}..."):
-                        try:
-                            data, engine_label, warning = generate_with_oss_llm(
-                                svc_key,
-                                selected_sources,
-                                st.session_state["llm_provider"],
-                                st.session_state["llm_endpoint"],
-                                st.session_state["llm_model"],
-                                st.session_state.get("llm_api_key", ""),
-                            )
+                    log_step(65, f"LLM synthesis complete via {engine_label}", pbar, log_view)
+                    if warning:
+                        log_step(68, f"WARNING: {warning}", pbar, log_view)
 
-                            pptx_bytes = None
-                            video_bytes = None
-                            podcast_bytes = None
-                            primary_title = selected_sources[0]["title"].rsplit(".", 1)[0]
+                    pptx_bytes = None
+                    video_bytes = None
+                    podcast_bytes = None
+                    primary_title = selected_sources[0]["title"].rsplit(".", 1)[0]
 
-                            if svc_key == "keynotes":
-                                pptx_bytes = build_pptx_bytes(primary_title, data.get("slides", []))
-                            elif svc_key == "video":
-                                video_bytes = build_video_mp4(data.get("scenes", []))
-                            elif svc_key == "podcast":
-                                podcast_bytes = build_podcast_mp3(data.get("turns", []))
+                    if svc_key == "keynotes":
+                        log_step(80, f"Rendering {len(data.get('slides', []))} slides into .pptx deck...", pbar, log_view)
+                        pptx_bytes = build_pptx_bytes(primary_title, data.get("slides", []))
+                    elif svc_key == "video":
+                        log_step(80, f"Rendering {len(data.get('scenes', []))} video scenes + TTS into .mp4...", pbar, log_view)
+                        video_bytes = build_video_mp4(data.get("scenes", []))
+                    elif svc_key == "podcast":
+                        log_step(80, f"Synthesizing {len(data.get('turns', []))} dual-host neural voice turns into .mp3...", pbar, log_view)
+                        podcast_bytes = build_podcast_mp3(data.get("turns", []))
+                    else:
+                        log_step(80, f"Validating structured {cfg['short_name']} output...", pbar, log_view)
 
-                        except Exception:
-                            st.error("Media planning or rendering failed. Check the configured model, TTS provider and server logs. No credits deducted.")
-                            st.stop()
+                    log_step(92, f"Deducting {cfg['cost']} cr and writing Credit Ledger entry...", pbar, log_view)
+                    deduct_credits(
+                        cfg["cost"],
+                        f"Generated {cfg['name']} ({selected_sources[0]['title']})",
+                        svc_key,
+                    )
 
-                        deduct_credits(
-                            cfg["cost"],
-                            f"Generated {cfg['name']} ({selected_sources[0]['title']})",
-                            svc_key,
-                        )
+                    elapsed = time.perf_counter() - t_start
+                    log_step(100, f"Completed {cfg['name']} in {elapsed:.2f}s!", pbar, log_view)
+                    status_box.update(label=f"✅ {cfg['name']} completed (100%) in {elapsed:.2f}s", state="complete")
 
-                        artifact = {
-                            "type": svc_key,
-                            "title": f"{cfg['short_name']}: {primary_title}",
-                            "engine": engine_label,
-                            "warning": warning,
-                            "cost": cfg["cost"],
-                            "sources": [s["title"] for s in selected_sources],
-                            "data": data,
-                            "pptx_bytes": pptx_bytes,
-                            "video_bytes": video_bytes,
-                            "podcast_bytes": podcast_bytes,
-                        }
-                        st.session_state["artifacts"].insert(0, artifact)
-                        st.session_state["active_artifact_idx"] = 0
-                        st.rerun()
+                except Exception as exc:
+                    log_step(100, f"FAILED: {exc}", pbar, log_view)
+                    status_box.update(label=f"❌ {cfg['name']} failed", state="error")
+                    st.error(f"Media planning or rendering failed: {exc}. No credits deducted.")
+                    st.stop()
+
+            artifact = {
+                "type": svc_key,
+                "title": f"{cfg['short_name']}: {primary_title}",
+                "engine": engine_label,
+                "warning": warning,
+                "cost": cfg["cost"],
+                "sources": [s["title"] for s in selected_sources],
+                "logs": task_logs,
+                "elapsed_sec": round(elapsed, 2),
+                "data": data,
+                "pptx_bytes": pptx_bytes,
+                "video_bytes": video_bytes,
+                "podcast_bytes": podcast_bytes,
+            }
+            st.session_state["artifacts"].insert(0, artifact)
+            st.session_state["active_artifact_idx"] = 0
+            st.rerun()
 
         st.divider()
         artifacts = st.session_state["artifacts"]
@@ -343,6 +396,9 @@ with tab_studio:
 
             st.markdown(f"### {art['title']}")
             st.caption(f"Engine: **{art['engine']}** • Credits spent: **{art['cost']} cr** • Sources: {', '.join(art['sources'])}")
+            if art.get("logs"):
+                with st.expander(f"📋 Task Execution Logs (100% • {art.get('elapsed_sec', 0)}s)", expanded=False):
+                    st.code("\n".join(art["logs"]), language="text")
 
             data = art["data"]
             if art["type"] == "notes":
