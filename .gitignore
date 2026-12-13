@@ -7,11 +7,6 @@ __pycache__/
 venv/
 .env
 
-# Node / Vite
-node_modules/
-dist/
-.vite/
-
 # OS & Logs
 .DS_Store
 Thumbs.db
