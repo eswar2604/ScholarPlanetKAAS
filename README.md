@@ -1,4 +1,86 @@
-# Scholar Planet KaaS — Enterprise Knowledge Transformation
+# Scholar Planet KaaS
+
+**Turn a chapter into notes, slides, a quiz, a video or a podcast. Facts link back to the page they came from.**
+
+This repository holds two separate services:
+
+- `python_app/` is **Scholar Planet Studio**, the web app and partner API running at scholarplanet.tech.
+- `kaas_api_starter/` is the **API-first knowledge lifecycle prototype** described further down.
+
+## Scholar Planet Studio
+
+People upload a PDF or text file, choose what to make, and get it back with page references. They can also ask questions, which are answered only from their own sources. Admins review credit requests and set the AI engine.
+
+### Run it on your computer
+
+You need Python 3.11 or 3.12 and [Ollama](https://ollama.com).
+
+```bash
+ollama pull qwen3.5:4b
+cd python_app
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+export KAAS_OLLAMA_MODEL=qwen3.5:4b KAAS_TTS_PROVIDER=edge
+uvicorn web:app --port 8501
+```
+
+Open http://localhost:8501 and choose **Open as a student**. The partner API runs separately: `uvicorn api:app --port 8000`, with documentation at `/docs`.
+
+### Deploy it
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+Caddy or nginx needs no change: the app still answers on port 8511 and the API on 8011. The existing database is upgraded in place the first time the new version starts, so take a copy of the `scholarplanet_data` volume first.
+
+Put settings in a `.env` file next to `docker-compose.yml`:
+
+| Setting | What it does |
+|---|---|
+| `KAAS_ADMIN_PASSWORD` | Password for SP-ADMIN-001. **Set this.** Until you do, the admin account is a demo that can't change the AI engine or writing instructions. |
+| `KAAS_USER_PASSWORD` | Password for SP-USER-001. |
+| `KAAS_DEMO_LOGIN` | `1` (default) shows the two demo buttons on the sign-in page and accepts the demo API key. Set `0` to turn both off. |
+| `KAAS_OLLAMA_MODEL` | Model used when the database is first created. Change it later under AI engine. `qwen2.5:1.5b` runs on small servers; `qwen3.5:4b` or Google Gemini writes noticeably better material. |
+| `KAAS_TTS_PROVIDER` | `edge` (default), `gtts` or `kokoro`. Edge falls back to Google if it can't be reached. Both send the script to an outside service; `kokoro` runs locally and needs `requirements-local-voice.txt`. |
+| `KAAS_ORG_KEYS` | Partner API keys as JSON: `{"<secret>": {"org_id": "ORG-1", "org_name": "School", "role": "org_user"}}`. Use the role `sanctioner` for keys that may review credit requests. |
+| `KAAS_MAX_UPLOAD_MB` | Largest upload, 25 by default. |
+
+### How it is put together
+
+| File | Job |
+|---|---|
+| `web.py` | Serves the interface in `web/` and its private API. Sessions use an HttpOnly cookie. |
+| `api.py` | Partner API. Each organisation has its own sources and credits. |
+| `studio.py` | Background jobs: write, check, render, save. Credits are taken only when the result is saved. |
+| `llm_client.py` | Talks to Ollama, Gemini or an OpenAI-compatible server. |
+| `grounding.py` | Matches each generated fact to a passage in the source. Quiz questions without support are dropped; notes without support are marked for checking. |
+| `pdf_parser.py` | Reads PDFs and text, with OCR for scans. |
+| `media_generators.py` | Builds the PowerPoint, video and audio files. |
+| `db.py` | SQLite storage and migrations. |
+| `web/` | The interface: plain HTML, CSS and JavaScript modules, with no build step. |
+
+### Test it
+
+```bash
+cd python_app
+pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+```
+
+The tests use a stand-in for the language model and voices, so they need neither Ollama nor the internet.
+
+### Limits to know about
+
+- Page matching compares words. It shows where a fact probably came from; it doesn't prove that it is true. Check material before teaching from it.
+- One item is made at a time per server. Others wait in a queue.
+- Everyone using the demo account shares one workspace.
+- Videos and slides use fonts that cover Latin scripts only, and voices are English.
+
+---
+
+# API-first knowledge lifecycle prototype
 
 **Transform institutional knowledge into validated, deployable digital knowledge services.**
 
@@ -6,7 +88,7 @@ The enterprise prototype focuses on the knowledge lifecycle: register source ver
 
 ## API-first prototype
 
-The new service in `kaas_api_starter/` is isolated from the existing experimental media generation Studio. It does not share the legacy database, credentials or routes.
+The service in `kaas_api_starter/` is isolated from Scholar Planet Studio. It does not share the Studio's database, credentials or routes.
 
 ```bash
 cd kaas_api_starter
@@ -51,24 +133,20 @@ Run tests from `kaas_api_starter/`: `python -m unittest discover -s tests -v`.
 
 Start the API first. In a separate terminal within the same folder run `streamlit run enterprise_console.py --server.port 8502`. The console uses the REST endpoints and a manually supplied role-specific key. It is a local pilot interface, not an identity provider.
 
-## Existing generation modules (legacy prototype)
-
-The original `python_app/` remains available: Streamlit UI, PDF extraction/OCR, configurable LLM providers, notes, MCQs, presentations, video, podcasts and credit sanctioning. Run locally with `pip install -r python_app/requirements.txt`, then from `python_app/` use `streamlit run app.py` or `uvicorn api:app --host 127.0.0.1 --port 8000`. Do not expose this legacy API as a secure enterprise endpoint.
-
 ## Implementation boundaries
 
 The new service is a local SQLite prototype with static environment keys and extractive, keyword-ranked source excerpts. It creates reference notes, workbook prompts and review checklists; it does not yet generate AI MCQs, videos or simulations. Recipe names indicate intended workflows, not full automated training programs. Version changes invalidate packages conservatively at source level, not claim level. Source text is plaintext unless storage encryption is configured. No production confidentiality or regulatory compliance claims are made.
 
-Next: integrate tenant-scoped PDF/Docling ingestion and hybrid RAG; adapt existing media generators with evidence validation and durable jobs; add reviewer identities, audit history, enterprise identity, key rotation, encrypted storage, quotas, tenant-specific credits, deletion and retention, stable publishing channels, signed webhooks and downstream analytics. Keep legacy and new APIs isolated until reviewed and migrated.
+Next: integrate tenant-scoped PDF/Docling ingestion and hybrid RAG; adapt existing media generators with evidence validation and durable jobs; add reviewer identities, audit history, enterprise identity, key rotation, encrypted storage, quotas, tenant-specific credits, deletion and retention, stable publishing channels, signed webhooks and downstream analytics. Keep the two APIs isolated until reviewed and migrated.
 
 
 ## CPU multimedia engine (experimental)
 
-The upgraded legacy renderers also serve the API-first preview route. They create editable PowerPoint slides with distinct cover, card, process, comparison and takeaway layouts; videos reveal cards with short fades and a progress bar at 720p/24 FPS. Podcast synthesis strips speaker labels and common stage directions, selects separate voices and inserts variable pauses; voice failures are explicit. These are deterministic visual templates, not AI image generation, full motion-graphics design, or native expressive multi-speaker speech.
+The Studio's renderers also serve the API-first preview route. They create editable PowerPoint slides with distinct cover, card, process, comparison and takeaway layouts; videos reveal cards with short fades and a progress bar at 720p/24 FPS. Podcast synthesis strips speaker labels and common stage directions, selects separate voices and inserts variable pauses; voice failures are explicit. These are deterministic visual templates, not AI image generation, full motion-graphics design, or native expressive multi-speaker speech.
 
 ### Setup
 
-Use Python 3.11 or 3.12. Install FFmpeg and DejaVu fonts (Ubuntu: sudo apt-get install ffmpeg fonts-dejavu-core espeak-ng). From the repository root:
+Use Python 3.11 or 3.12. FFmpeg comes with the Python packages and fonts with the app; Kokoro also needs espeak-ng (Ubuntu: sudo apt-get install espeak-ng). From the repository root:
 
     python -m pip install -r python_app/requirements.txt
     # CPU-local voice; install CPU PyTorch appropriate to the machine first if needed
@@ -82,9 +160,9 @@ Use Python 3.11 or 3.12. Install FFmpeg and DejaVu fonts (Ubuntu: sudo apt-get i
     export KAAS_RENDER_THREADS=2
     export KAAS_TTS_PROVIDER=kokoro
 
-Kokoro uses local CPU inference after model/voice downloads. The initial model download requires internet. The optional online Edge TTS provider is selected by KAAS_TTS_PROVIDER=edge; the new enterprise API will refuse it unless KAAS_ALLOW_EXTERNAL_TTS=1 is also set. Edge TTS is experimental, not an enterprise SLA. Review data processing terms and obtain customer authorization before sending proprietary text externally. Use separate provider credentials where applicable. No silent gTTS fallback.
+Kokoro uses local CPU inference after model/voice downloads. The initial model download requires internet. The optional online Edge TTS provider is selected by KAAS_TTS_PROVIDER=edge; the new enterprise API will refuse it unless KAAS_ALLOW_EXTERNAL_TTS=1 is also set. Edge TTS is experimental, not an enterprise SLA. Review data processing terms and obtain customer authorization before sending proprietary text externally. Use separate provider credentials where applicable. With KAAS_TTS_PROVIDER=kokoro a missing local voice is an error: text is never sent to an online voice instead.
 
-Benchmark qwen3.5:9b only if memory and latency allow. Model tags depend on Ollama version. Default Studio model is Qwen 3.5 4B; media plans are schema-validated and invalid plans fail instead of being billed as successful artifacts. Older custom prompt templates are augmented with media directions; reset/adjust them if they conflict. Legacy API remains insecure for multi-tenant use.
+Benchmark qwen3.5:9b only if memory and latency allow. Model tags depend on Ollama version. Media plans are schema-validated and invalid plans fail instead of being billed as successful artifacts. Older custom prompt templates are augmented with media directions; reset/adjust them if they conflict.
 
 ### B2B preview endpoint
 

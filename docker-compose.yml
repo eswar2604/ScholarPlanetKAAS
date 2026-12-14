@@ -1,43 +1,39 @@
+# Settings such as KAAS_ADMIN_PASSWORD go in a .env file next to this one. See README.md.
+x-app: &app
+  build:
+    context: ./python_app
+    dockerfile: Dockerfile
+  restart: unless-stopped
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - scholarplanet_data:/data
+  environment:
+    KAAS_DB_PATH: /data/spkaas.db
+    KAAS_OLLAMA_ENDPOINT: http://host.docker.internal:11434
+    KAAS_OLLAMA_MODEL: ${KAAS_OLLAMA_MODEL:-qwen2.5:1.5b}
+    KAAS_TTS_PROVIDER: ${KAAS_TTS_PROVIDER:-edge}
+    KAAS_DEMO_LOGIN: ${KAAS_DEMO_LOGIN:-1}
+    KAAS_ADMIN_PASSWORD: ${KAAS_ADMIN_PASSWORD:-}
+    KAAS_USER_PASSWORD: ${KAAS_USER_PASSWORD:-}
+    KAAS_ORG_KEYS: ${KAAS_ORG_KEYS:-}
+  networks:
+    - scholarplanet_net
+
 services:
   scholarplanet-ui:
-    build:
-      context: ./python_app
-      dockerfile: Dockerfile
+    <<: *app
     container_name: scholarplanet-ui
-    restart: unless-stopped
-    command: streamlit run app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true
+    command: uvicorn web:app --host 0.0.0.0 --port 8501
     ports:
       - "172.17.0.1:8511:8501"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    volumes:
-      - scholarplanet_data:/data
-    environment:
-      - KAAS_DB_PATH=/data/spkaas.db
-      - KAAS_OLLAMA_ENDPOINT=http://host.docker.internal:11434
-      - KAAS_TTS_PROVIDER=gtts
-    networks:
-      - scholarplanet_net
 
   scholarplanet-api:
-    build:
-      context: ./python_app
-      dockerfile: Dockerfile
+    <<: *app
     container_name: scholarplanet-api
-    restart: unless-stopped
     command: uvicorn api:app --host 0.0.0.0 --port 8000
     ports:
       - "172.17.0.1:8011:8000"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    volumes:
-      - scholarplanet_data:/data
-    environment:
-      - KAAS_DB_PATH=/data/spkaas.db
-      - KAAS_OLLAMA_ENDPOINT=http://host.docker.internal:11434
-      - KAAS_TTS_PROVIDER=gtts
-    networks:
-      - scholarplanet_net
 
 volumes:
   scholarplanet_data:
